@@ -219,6 +219,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var activeBefore = SceneManager.GetActiveScene();
             var sourceScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             GameObject source = null, clone = null;
+            string cleanSceneAsset = null;
             try
             {
                 SceneManager.SetActiveScene(sourceScene);
@@ -226,8 +227,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 var duplicateA = new GameObject("Duplicate"); duplicateA.transform.SetParent(source.transform, false);
                 var duplicateB = new GameObject("Duplicate"); duplicateB.transform.SetParent(source.transform, false);
                 duplicateB.SetActive(false);
-                if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene); else EditorSceneManager.MarkSceneClean(sourceScene);
+                if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene);
+                else
+                {
+                    cleanSceneAsset = AssetDatabase.GenerateUniqueAssetPath("Assets/__APU_PreviewCloneCleanScene.unity");
+                    Assert.That(EditorSceneManager.SaveScene(sourceScene, cleanSceneAsset), Is.True,
+                        "Could not save the test-owned scene asset used to establish a clean scene.");
+                }
                 bool wasDirty = sourceScene.isDirty; int rootCount = sourceScene.rootCount;
+                Assert.That(wasDirty, Is.EqualTo(dirty), "The test setup must produce the requested source Scene dirty state.");
 
                 var previewScene = EditorSceneManager.NewPreviewScene();
                 try
@@ -252,6 +260,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             {
                 if (activeBefore.IsValid()) SceneManager.SetActiveScene(activeBefore);
                 if (sourceScene.IsValid()) EditorSceneManager.CloseScene(sourceScene, true);
+                if (!string.IsNullOrEmpty(cleanSceneAsset)) AssetDatabase.DeleteAsset(cleanSceneAsset);
             }
         }
 
@@ -417,14 +426,22 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var sourceScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             GameObject source = null;
             var cache = new CombinationThumbnailCache();
+            string cleanSceneAsset = null;
             try
             {
                 SceneManager.SetActiveScene(sourceScene);
                 source = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 source.name = "Thumbnail source";
-                if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene); else EditorSceneManager.MarkSceneClean(sourceScene);
+                if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene);
+                else
+                {
+                    cleanSceneAsset = AssetDatabase.GenerateUniqueAssetPath("Assets/__APU_ThumbnailCleanScene.unity");
+                    Assert.That(EditorSceneManager.SaveScene(sourceScene, cleanSceneAsset), Is.True,
+                        "Could not save the test-owned scene asset used to establish a clean scene.");
+                }
                 bool wasDirty = sourceScene.isDirty;
                 int rootCount = sourceScene.rootCount;
+                Assert.That(wasDirty, Is.EqualTo(dirty), "The test setup must produce the requested source Scene dirty state.");
                 var combination = new CombinationRecord { id = "thumbnail-source", optionIds = new List<string>() };
 
                 string label;
@@ -441,6 +458,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 if (source != null) Object.DestroyImmediate(source);
                 if (activeBefore.IsValid()) SceneManager.SetActiveScene(activeBefore);
                 if (sourceScene.IsValid()) EditorSceneManager.CloseScene(sourceScene, true);
+                if (!string.IsNullOrEmpty(cleanSceneAsset)) AssetDatabase.DeleteAsset(cleanSceneAsset);
             }
         }
 
