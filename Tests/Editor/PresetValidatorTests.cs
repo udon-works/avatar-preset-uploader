@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
@@ -475,6 +476,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 string label;
                 cache.Get("thumbnail-source", source, settings, combination, out label);
 
+                Assert.That(label.StartsWith("Rendered preview", StringComparison.Ordinal), Is.True,
+                    "The fixture cube must exercise the isolated camera render path, not the fallback placeholder.");
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                 Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
                 Assert.That(sourceScene.isDirty, Is.EqualTo(wasDirty));

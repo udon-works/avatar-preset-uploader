@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -10,21 +11,18 @@ namespace UdonWorks.AvatarPresetUploader
         internal static GameObject CloneInto(GameObject source, Scene destination)
         {
             if (source == null || !destination.IsValid()) return null;
-            var previousActive = SceneManager.GetActiveScene();
-            if (!SceneManager.SetActiveScene(destination))
-            {
-                Debug.LogWarning("Could not make the isolated preview Scene active; no clone was created.");
-                return null;
-            }
-
             GameObject clone = null;
             try
             {
-                // In Unity 2022.3, ordinary Instantiate targets the active Scene. Switch first
-                // so the source is never cloned into its own Scene and moved afterward.
+                // Preview Scenes cannot be made active. Instantiate in the current regular
+                // Scene, then move the root immediately into the isolated Preview Scene.
                 clone = UnityEngine.Object.Instantiate(source);
-                if (clone == null || clone.scene != destination)
-                    throw new InvalidOperationException("Unity did not instantiate the preview clone into its destination Scene.");
+                if (clone == null)
+                    throw new InvalidOperationException("Unity did not create a preview clone.");
+                if (clone.scene != destination)
+                    EditorSceneManager.MoveGameObjectToScene(clone, destination);
+                if (clone.scene != destination)
+                    throw new InvalidOperationException("Unity did not move the preview clone into its destination Scene.");
                 clone.hideFlags = HideFlags.DontSave;
                 foreach (var behaviour in clone.GetComponentsInChildren<Behaviour>(true))
                     if (!(behaviour is Light)) behaviour.enabled = false;
@@ -36,12 +34,6 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 if (clone != null) UnityEngine.Object.DestroyImmediate(clone);
                 throw;
-            }
-            finally
-            {
-                if (previousActive.IsValid() && SceneManager.GetActiveScene() != previousActive &&
-                    !SceneManager.SetActiveScene(previousActive))
-                    Debug.LogError("Could not restore the previously active Scene after creating an isolated preview clone.");
             }
         }
 
