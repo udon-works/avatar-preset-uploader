@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using UnityEditor;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -27,7 +27,33 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [TearDown]
-        public void TearDown() { Object.DestroyImmediate(settings); }
+        public void TearDown()
+        {
+            Undo.ClearUndo(settings);
+            Object.DestroyImmediate(settings);
+        }
+
+        [TestCase(EventType.Layout, false)]
+        [TestCase(EventType.Repaint, false)]
+        [TestCase(EventType.MouseMove, false)]
+        [TestCase(EventType.MouseUp, true)]
+        [TestCase(EventType.KeyDown, true)]
+        [TestCase(EventType.DragPerform, true)]
+        public void UndoCaptureSkipsNonEditEvents(EventType eventType, bool expected)
+        {
+            Assert.That(AvatarPresetUploaderWindow.IsUndoInputEvent(eventType), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void SettingsMutationsCanBeUndone()
+        {
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(settings, "Test settings edit");
+            settings.presets[0].name = "Changed";
+            Undo.FlushUndoRecordObjects();
+            Undo.PerformUndo();
+            Assert.That(settings.presets[0].name, Is.EqualTo("Test"));
+        }
 
         [Test]
         public void ChooseOneAllowsZeroOrOneAndRejectsTwo()

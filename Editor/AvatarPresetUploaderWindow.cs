@@ -11,6 +11,10 @@ namespace UdonWorks.AvatarPresetUploader
         private AvatarPresetSettings settings;
         private Vector2 scroll;
         private int tab;
+        private bool explicitSettingsChange;
+        private bool savePending;
+        private bool saveUpdateRegistered;
+        private double saveNotBefore;
         private static readonly string[] Tabs = { "Configure", "Presets", "Preview", "Publish (DEMO)" };
 
         [MenuItem("Tools/Udon Works/Avatar Preset Uploader")]
@@ -27,11 +31,16 @@ namespace UdonWorks.AvatarPresetUploader
             Undo.undoRedoPerformed += OnUndoRedo;
         }
 
-        private void OnDisable() { Undo.undoRedoPerformed -= OnUndoRedo; }
         private void OnUndoRedo()
         {
-            if (settings != null) { EditorUtility.SetDirty(settings); AssetDatabase.SaveAssets(); }
+            if (settings != null) { EditorUtility.SetDirty(settings); ScheduleSave(); }
             Repaint();
+        }
+
+        private void OnDisable()
+        {
+            Undo.undoRedoPerformed -= OnUndoRedo;
+            FlushPendingSave();
         }
 
         private static AvatarPresetSettings LoadOrCreateSettings()
@@ -50,15 +59,53 @@ namespace UdonWorks.AvatarPresetUploader
         private void Save(string label)
         {
             Undo.SetCurrentGroupName(label);
-            EditorUtility.SetDirty(settings);
-            AssetDatabase.SaveAssets();
+            explicitSettingsChange = true;
             Repaint();
+        }
+
+        private void ScheduleSave()
+        {
+            savePending = true;
+            saveNotBefore = EditorApplication.timeSinceStartup + 0.5d;
+            if (saveUpdateRegistered) return;
+            EditorApplication.update += SaveWhenIdle;
+            saveUpdateRegistered = true;
+        }
+
+        private void SaveWhenIdle()
+        {
+            if (!savePending || EditorApplication.timeSinceStartup < saveNotBefore) return;
+            EditorApplication.update -= SaveWhenIdle;
+            saveUpdateRegistered = false;
+            savePending = false;
+            AssetDatabase.SaveAssets();
+        }
+
+        private void FlushPendingSave()
+        {
+            if (saveUpdateRegistered)
+            {
+                EditorApplication.update -= SaveWhenIdle;
+                saveUpdateRegistered = false;
+            }
+            if (!savePending) return;
+            savePending = false;
+            AssetDatabase.SaveAssets();
+        }
+
+        internal static bool IsUndoInputEvent(EventType eventType)
+        {
+            return eventType == EventType.MouseDown || eventType == EventType.MouseUp ||
+                   eventType == EventType.KeyDown || eventType == EventType.KeyUp ||
+                   eventType == EventType.DragPerform || eventType == EventType.ExecuteCommand;
         }
 
         private void OnGUI()
         {
             if (settings == null) settings = LoadOrCreateSettings();
-            Undo.RecordObject(settings, "Edit avatar preset settings");
+            explicitSettingsChange = false;
+            if (IsUndoInputEvent(Event.current.type))
+                Undo.RecordObject(settings, "Edit avatar preset settings");
             EditorGUI.BeginChangeCheck();
             EditorGUILayout.LabelField("Avatar Preset Uploader", EditorStyles.largeLabel);
             EditorGUILayout.HelpBox("Configuration is saved in this project's Assets folder. Preview and upload actions are simulations; source objects are never changed and no network request is made.", MessageType.Info);
@@ -70,10 +117,10 @@ namespace UdonWorks.AvatarPresetUploader
             else if (tab == 2) DrawPreview();
             else DrawPublish();
             EditorGUILayout.EndScrollView();
-            if (EditorGUI.EndChangeCheck())
+            if (EditorGUI.EndChangeCheck() || explicitSettingsChange)
             {
                 EditorUtility.SetDirty(settings);
-                AssetDatabase.SaveAssets();
+                ScheduleSave();
             }
         }
 
@@ -118,14 +165,30 @@ namespace UdonWorks.AvatarPresetUploader
                         if (GUILayout.Button("Remove target", GUILayout.Width(90)) && EditorUtility.DisplayDialog("Remove inclusion target?", "Remove this target from '" + option.name + "'?", "Remove", "Cancel")) removeTarget = ti;
                         EditorGUILayout.EndHorizontal();
                     }
-                    if (removeTarget >= 0) option.targetIds.RemoveAt(removeTarget);
-                    if (GUILayout.Button("Add inclusion target")) option.targetIds.Add("");
+                    if (removeTarget >= 0)
+                    {
+                        option.targetIds.RemoveAt(removeTarget);
+                        Save("Remove inclusion target");
+                    }
+                    if (GUILayout.Button("Add inclusion target"))
+                    {
+                        option.targetIds.Add("");
+                        Save("Add inclusion target");
+                    }
                     EditorGUILayout.EndVertical();
                 }
-                if (GUILayout.Button("Add option")) group.options.Add(new PresetOption());
+                if (GUILayout.Button("Add option"))
+                {
+                    group.options.Add(new PresetOption());
+                    Save("Add feature option");
+                }
                 EditorGUILayout.EndVertical();
             }
-            if (GUILayout.Button("Add feature group")) settings.groups.Add(new FeatureGroup());
+            if (GUILayout.Button("Add feature group"))
+            {
+                settings.groups.Add(new FeatureGroup());
+                Save("Add feature group");
+            }
 
             SectionHeader("Mutual-exclusion rules", "A preset cannot include both options named by a rule.");
             var optionNames = GetOptionLabels(out var optionIds);
@@ -147,8 +210,15 @@ namespace UdonWorks.AvatarPresetUploader
                     if (nextSecond > 0) rule.secondOptionId = optionIds[nextSecond - 1];
                 }
                 else EditorGUILayout.LabelField("Add options before creating rules.");
-                if (GUILayout.Button("Remove", GUILayout.Width(60)) && EditorUtility.DisplayDialog("Remove exclusion rule?", "Remove '" + rule.name + "'?", "Remove", "Cancel")) { settings.rules.RemoveAt(ri); Save("Remove exclusion rule"); break; }
+                bool removeRule = GUILayout.Button("Remove", GUILayout.Width(60)) && EditorUtility.DisplayDialog("Remove exclusion rule?", "Remove '" + rule.name + "'?", "Remove", "Cancel");
                 EditorGUILayout.EndHorizontal();
+                if (removeRule)
+                {
+                    settings.rules.RemoveAt(ri);
+                    Save("Remove exclusion rule");
+                    ri--;
+                    continue;
+                }
                 if (string.IsNullOrEmpty(rule.firstOptionId) || string.IsNullOrEmpty(rule.secondOptionId))
                     EditorGUILayout.HelpBox("Choose two options to complete this rule.", MessageType.Warning);
                 else if (optionNames.Length > 0 && rule.firstOptionId == rule.secondOptionId)
@@ -197,7 +267,12 @@ namespace UdonWorks.AvatarPresetUploader
             }
             if (GUILayout.Button("Delete") && EditorUtility.DisplayDialog("Delete preset?", "Delete '" + preset.name + "'?", "Delete", "Cancel"))
             {
-                settings.presets.Remove(preset); settings.selectedPresetId = settings.presets.Count == 0 ? "" : settings.presets[0].id; Save("Delete preset"); return;
+                settings.presets.Remove(preset);
+                settings.selectedPresetId = settings.presets.Count == 0 ? "" : settings.presets[0].id;
+                Save("Delete preset");
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.EndVertical();
+                return;
             }
             EditorGUILayout.EndHorizontal();
             preset.blueprintId = EditorGUILayout.TextField("Blueprint ID (DEMO)", preset.blueprintId);
@@ -297,7 +372,7 @@ namespace UdonWorks.AvatarPresetUploader
                 preset.uploadStatus = status;
                 settings.queue.Add(new UploadQueueItem { presetId = preset.id, platform = settings.uploadPlatform, status = status, blueprintId = id });
             }
-            EditorUtility.SetDirty(settings); AssetDatabase.SaveAssets(); Repaint();
+            Save("Queue demo uploads");
         }
 
         private void RemoveOption(string optionId)

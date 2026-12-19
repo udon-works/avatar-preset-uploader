@@ -10,7 +10,7 @@ A Unity Editor prototype for configuring avatar feature presets and exploring a 
 4. In **Configure**, choose an avatar root, configure groups/options, assign inclusion targets, and add mutual-exclusion rules. In **Presets**, create or edit presets and select options. **Preview** shows computed inclusion and constraint errors. **Publish (DEMO)** lets you select multiple presets, choose PC or Android, and queue the simulated workflow.
 5. Close and reopen the window to confirm settings are retained. Save the scene before assigning scene objects so Unity GlobalObjectIds can resolve after reopening. Use Unity Undo/Redo for settings edits.
 
-The repository itself is a package, not a Unity project. To run EditMode tests, use a Unity 2022.3 project with Unity Test Framework installed, add the package, then run **Window > General > Test Runner > EditMode** and select the package tests.
+The repository itself is a package, not a Unity project. For host verification, create a disposable empty Unity **2022.3.22f1** project in a temporary directory (outside any avatar project), install Unity Test Framework, and add this package using its local folder path. Run **Window > General > Test Runner > EditMode** and select the package tests. The tests use transient in-memory settings objects and do not open the uploader window, create project settings assets, load scenes, or modify avatar data. This workflow does not require or touch Varg.
 
 ## Prototype boundaries
 
@@ -22,7 +22,7 @@ The repository itself is a package, not a Unity project. To run EditMode tests, 
 
 ## Tests
 
-EditMode tests cover choose-one cardinality, multi-select behavior, exclusion rules involving always-included options, preset-name validation, and Unity serialization round-tripping of settings data. The test assembly is guarded by `UNITY_INCLUDE_TESTS` and requires Unity Test Framework in the host test project.
+EditMode tests cover choose-one cardinality, multi-select behavior, exclusion rules involving always-included options, preset-name validation, Unity serialization round-tripping, Undo for settings objects, and the event policy that skips Undo capture during Layout/Repaint. The test assembly is guarded by `UNITY_INCLUDE_TESTS` and requires Unity Test Framework in the host test project.
 
 ## Future integration boundaries
 
