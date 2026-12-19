@@ -325,8 +325,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 stage.UpdateSelection(new[] { a.id }, "Changed selection");
                 if (priorStage != null) StageUtility.GoToStage(priorStage, true);
                 else StageUtility.GoToMainStage();
-                Assert.That(ReferenceEquals(StageUtility.GetCurrentStage(), priorStage), Is.True,
-                    "Preview close must restore the exact stage captured before opening, including MainStage.");
+                var expectedStage = priorStage ?? StageUtility.GetMainStage();
+                Assert.That(StageUtility.GetCurrentStage().stageHandle, Is.EqualTo(expectedStage.stageHandle),
+                    "Preview close must restore the captured stage, or MainStage when the runner reported no current stage.");
             }
             finally
             {

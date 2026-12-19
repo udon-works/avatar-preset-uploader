@@ -83,7 +83,7 @@ namespace UdonWorks.AvatarPresetUploader
                 staging = PreviewCloneUtility.CreateStagingScene(previousActive);
                 cameraObject = new GameObject("Thumbnail camera (DEMO)") { hideFlags = HideFlags.HideAndDontSave };
                 if (cameraObject.scene != staging) return null;
-                EditorSceneManager.MoveGameObjectToScene(cameraObject, preview);
+                SceneManager.MoveGameObjectToScene(cameraObject, preview);
                 if (cameraObject.scene != preview) return null;
                 var camera = cameraObject.AddComponent<Camera>();
                 camera.enabled = false; camera.clearFlags = CameraClearFlags.SolidColor;

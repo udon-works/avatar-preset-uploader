@@ -29,7 +29,9 @@ namespace UdonWorks.AvatarPresetUploader
                 if (clone.scene != staging)
                     throw new InvalidOperationException("Unity did not instantiate the preview clone into its staging Scene.");
                 if (clone.scene != destination)
-                    EditorSceneManager.MoveGameObjectToScene(clone, destination);
+                    // Unity's own PreviewRenderUtility uses SceneManager for Preview Scene moves.
+                    // The EditorSceneManager wrapper rejects Preview Scene destinations in 2022.3.
+                    SceneManager.MoveGameObjectToScene(clone, destination);
                 if (clone.scene != destination)
                     throw new InvalidOperationException("Unity did not move the preview clone into its destination Scene.");
                 clone.hideFlags = HideFlags.DontSave;
