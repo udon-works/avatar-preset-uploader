@@ -17,13 +17,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         FeatureGroup choices;
         PresetOption a, b;
 
-        private static int TemporaryStagingAssetCount()
-        {
-            return AssetDatabase.FindAssets("t:Scene", new[] { "Assets" })
-                .Select(AssetDatabase.GUIDToAssetPath)
-                .Count(path => path.StartsWith(PreviewCloneUtility.TemporaryStagingAssetPrefix, StringComparison.Ordinal));
-        }
-
         private static Scene OpenTestScene(string assetName, out string sceneAssetPath)
         {
             string baselinePath = AssetDatabase.GUIDToAssetPath(BaselineSceneGuid);
@@ -276,7 +269,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 try
                 {
                     int sceneCountBeforeClone = SceneManager.sceneCount;
-                    int stagingAssetsBeforeClone = TemporaryStagingAssetCount();
                     clone = PreviewCloneUtility.CloneIntoPreviewUtility(source, previewUtility);
                     Assert.That(clone, Is.Not.Null);
                     Assert.That(clone.scene.IsValid(), Is.True);
@@ -284,9 +276,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                         "The clone must be in PreviewRenderUtility's isolated Preview Scene.");
                     Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                     Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeClone),
-                        "Clone staging Scenes must be closed after the clone moves into the Preview Scene.");
-                    Assert.That(TemporaryStagingAssetCount(), Is.EqualTo(stagingAssetsBeforeClone),
-                        "The copied staging Scene asset must be deleted after cloning.");
+                        "Preview cloning must not open or close any regular Scene.");
                     Assert.That(PreviewCloneUtility.MapBySiblingIndices(source.transform, clone.transform, duplicateB.transform).gameObject.activeSelf, Is.False);
                     Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
                     Assert.That(source.activeSelf, Is.True);
@@ -347,22 +337,19 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(stage.PreviewRoot, Is.Null,
                     "Preview content is created only after Unity completes stage navigation.");
                 int sceneCountBeforeClone = SceneManager.sceneCount;
-                int stagingAssetsBeforeClone = TemporaryStagingAssetCount();
                 stage.CreatePreviewContent();
                 Assert.That(stage.PreviewRoot, Is.Not.Null,
                     "Creating preview content after stage navigation must clone the source into the stage.");
                 Assert.That(stage.PreviewRoot.scene, Is.EqualTo(stage.PreviewScene),
-                    "The clone must be moved into the exact Preview Scene controlled by the stage.");
+                    "The clone must be placed in the exact Preview Scene controlled by the stage.");
                 Assert.That(stage.PreviewScene.IsValid(), Is.True,
-                    "Opening and closing the staging Scene must not invalidate the active preview Scene.");
+                    "Preview cloning must leave the active preview Scene valid.");
                 Assert.That(StageUtility.GetStageHandle(stage.PreviewRoot), Is.EqualTo(stage.stageHandle),
                     "The clone must belong to the active PreviewSceneStage.");
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene),
                     "Preview-stage cloning must leave the source as the active Scene.");
                 Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeClone),
-                    "The temporary staging Scene must be closed after cloning.");
-                Assert.That(TemporaryStagingAssetCount(), Is.EqualTo(stagingAssetsBeforeClone),
-                    "The temporary staging Scene asset must be removed after cloning.");
+                    "Preview cloning must not open or close any regular Scene.");
                 Assert.That(sourceScene.rootCount, Is.EqualTo(sourceRootCount));
                 Assert.That(sourceScene.isDirty, Is.EqualTo(sourceWasDirty));
                 stage.UpdateSelection(new[] { a.id }, "Changed selection");
@@ -540,16 +527,13 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
                 string label;
                 int sceneCountBeforeThumbnail = SceneManager.sceneCount;
-                int stagingAssetsBeforeThumbnail = TemporaryStagingAssetCount();
                 cache.Get("thumbnail-source", source, settings, combination, out label);
 
                 Assert.That(label.StartsWith("Rendered preview", StringComparison.Ordinal), Is.True,
                     "The fixture cube must exercise the isolated camera render path, not the fallback placeholder.");
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                 Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeThumbnail),
-                    "Clone and camera staging Scenes must be closed after thumbnail rendering.");
-                Assert.That(TemporaryStagingAssetCount(), Is.EqualTo(stagingAssetsBeforeThumbnail),
-                    "Copied staging Scene assets must be deleted after thumbnail rendering.");
+                    "Thumbnail rendering must not open or close any regular Scene.");
                 Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
                 Assert.That(sourceScene.isDirty, Is.EqualTo(wasDirty));
                 Assert.That(source != null, Is.True);

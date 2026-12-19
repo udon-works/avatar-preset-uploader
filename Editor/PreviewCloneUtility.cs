@@ -9,9 +9,6 @@ namespace UdonWorks.AvatarPresetUploader
 {
     internal static class PreviewCloneUtility
     {
-        internal const string TemporaryStagingAssetPrefix = "Assets/__APU_PreviewStaging_";
-        private const string StagingSceneTemplateGuid = "57b8e32424d84319a9340da0e8c0a48a";
-
         internal static GameObject CloneIntoPreviewScene(GameObject source, Scene destinationScene)
         {
             if (source == null) return null;
@@ -21,8 +18,8 @@ namespace UdonWorks.AvatarPresetUploader
             if (!destinationScene.IsValid() || !EditorSceneManager.IsPreviewScene(destinationScene) ||
                 StageUtility.GetStageHandle(destinationScene) != currentStage)
                 throw new InvalidOperationException("The active preview Stage does not expose a valid destination Preview Scene.");
-            return CloneIntoIsolatedStaging(source,
-                clone => SceneManager.MoveGameObjectToScene(clone, destinationScene),
+            return CloneAndPlace(source,
+                StageUtility.PlaceGameObjectInCurrentStage,
                 clone => clone.scene == destinationScene && StageUtility.GetStageHandle(clone) == currentStage,
                 destinationScene);
         }
@@ -30,25 +27,22 @@ namespace UdonWorks.AvatarPresetUploader
         internal static GameObject CloneIntoPreviewUtility(GameObject source, PreviewRenderUtility previewUtility)
         {
             if (source == null || previewUtility == null) return null;
-            return CloneIntoIsolatedStaging(source, previewUtility.AddSingleGO,
+            return CloneAndPlace(source, previewUtility.AddSingleGO,
                 clone => clone.scene.IsValid() && EditorSceneManager.IsPreviewScene(clone.scene), default(Scene));
         }
 
-        private static GameObject CloneIntoIsolatedStaging(GameObject source, Action<GameObject> place,
+        private static GameObject CloneAndPlace(GameObject source, Action<GameObject> place,
             Func<GameObject, bool> destinationCheck, Scene expectedScene)
         {
-            Scene staging = default(Scene);
             GameObject clone = null;
             try
             {
-                staging = CreateStagingScene();
-                // Instantiate directly into the disposable regular Scene. Never change the
-                // active Scene: doing so while a PreviewSceneStage is open invalidates its scene.
-                clone = (GameObject)UnityEngine.Object.Instantiate(source, staging);
+                // Unity's 2022.3 PreviewSceneStage destination becomes invalid if an additive
+                // regular Scene is opened while the stage is active. Instantiate in the current
+                // Scene and transfer synchronously to the isolated destination.
+                clone = UnityEngine.Object.Instantiate(source);
                 if (clone == null)
                     throw new InvalidOperationException("Unity did not create a preview clone.");
-                if (clone.scene != staging)
-                    throw new InvalidOperationException("Unity did not instantiate the preview clone into its staging Scene.");
                 place(clone);
                 if (!destinationCheck(clone))
                 {
@@ -71,63 +65,6 @@ namespace UdonWorks.AvatarPresetUploader
                 if (clone != null) UnityEngine.Object.DestroyImmediate(clone);
                 throw;
             }
-            finally
-            {
-                CloseStagingScene(staging);
-            }
-        }
-
-        internal static Scene CreateStagingScene()
-        {
-            Scene staging = default(Scene);
-            string stagingAssetPath = TemporaryStagingAssetPrefix + Guid.NewGuid().ToString("N") + ".unity";
-            try
-            {
-                // Runtime SceneManager.CreateScene is not supported in Edit mode, and
-                // EditorSceneManager.NewScene may reject an untitled unsaved current Scene.
-                string templatePath = AssetDatabase.GUIDToAssetPath(StagingSceneTemplateGuid);
-                if (string.IsNullOrEmpty(templatePath) || !AssetDatabase.CopyAsset(templatePath, stagingAssetPath))
-                    throw new InvalidOperationException("Could not prepare the temporary preview staging Scene asset.");
-                staging = EditorSceneManager.OpenScene(stagingAssetPath, OpenSceneMode.Additive);
-                if (!staging.IsValid())
-                    throw new InvalidOperationException("Could not open the temporary preview staging Scene.");
-                return staging;
-            }
-            catch
-            {
-                if (!staging.IsValid()) staging = SceneManager.GetSceneByPath(stagingAssetPath);
-                if (staging.IsValid()) CloseStagingScene(staging);
-                else DeleteStagingAsset(stagingAssetPath);
-                throw;
-            }
-        }
-
-        internal static void CloseStagingScene(Scene staging)
-        {
-            if (!staging.IsValid()) return;
-            string stagingAssetPath = staging.path;
-            bool closed = false;
-            try
-            {
-                closed = !staging.IsValid() || EditorSceneManager.CloseScene(staging, true);
-                if (!closed) Debug.LogError("Could not close the temporary preview staging Scene.");
-            }
-            catch (Exception exception)
-            {
-                Debug.LogException(exception);
-            }
-            finally
-            {
-                if (closed) DeleteStagingAsset(stagingAssetPath);
-            }
-        }
-
-        private static void DeleteStagingAsset(string path)
-        {
-            if (string.IsNullOrEmpty(path) || !path.StartsWith(TemporaryStagingAssetPrefix, StringComparison.Ordinal) ||
-                !path.EndsWith(".unity", StringComparison.Ordinal)) return;
-            if (AssetDatabase.LoadMainAssetAtPath(path) != null && !AssetDatabase.DeleteAsset(path))
-                Debug.LogError("Could not delete the temporary preview staging Scene asset: " + path);
         }
 
         internal static Transform MapBySiblingIndices(Transform sourceRoot, Transform cloneRoot, Transform target)
