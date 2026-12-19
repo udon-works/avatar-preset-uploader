@@ -67,7 +67,7 @@ namespace UdonWorks.AvatarPresetUploader
             if (EditorGUI.EndChangeCheck()) { CombinationEngine.SyncObsoleteUploads(settings); EditorUtility.SetDirty(settings); ScheduleSave(); }
             if (!string.Equals(beforeConfiguration, ContentConfigurationKey(), StringComparison.Ordinal))
             {
-                thumbnails.Invalidate(); CombinationEngine.MarkConfigurationChanged(settings);
+                thumbnails.Invalidate(); DemoPipeline.MarkConfigurationChanged(settings);
                 EditorUtility.SetDirty(settings); ScheduleSave();
             }
         }

@@ -202,7 +202,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             platformRecords[1].selected = false; platformRecords[1].selectionOverridden = true;
             platformRecords[2].upload = OperationStatus.Uploaded; platformRecords[2].freshness = DemoFreshness.Unknown;
             platformRecords[2].selected = false; platformRecords[2].selectionOverridden = false;
-            CombinationEngine.MarkConfigurationChanged(settings);
+            DemoPipeline.MarkConfigurationChanged(settings);
             Assert.That(platformRecords[0].upload, Is.EqualTo(OperationStatus.Uploaded));
             Assert.That(platformRecords[0].freshness, Is.EqualTo(DemoFreshness.Update));
             Assert.That(platformRecords[0].selected, Is.True);

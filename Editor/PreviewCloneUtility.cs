@@ -22,19 +22,19 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 // In Unity 2022.3, ordinary Instantiate targets the active Scene. Switch first
                 // so the source is never cloned into its own Scene and moved afterward.
-                clone = Object.Instantiate(source);
+                clone = UnityEngine.Object.Instantiate(source);
                 if (clone == null || clone.scene != destination)
                     throw new InvalidOperationException("Unity did not instantiate the preview clone into its destination Scene.");
                 clone.hideFlags = HideFlags.DontSave;
                 foreach (var behaviour in clone.GetComponentsInChildren<Behaviour>(true))
-                    if (!(behaviour is Light) && !(behaviour is LODGroup)) behaviour.enabled = false;
+                    if (!(behaviour is Light)) behaviour.enabled = false;
                 foreach (var collider in clone.GetComponentsInChildren<Collider>(true)) collider.enabled = false;
                 foreach (var particles in clone.GetComponentsInChildren<ParticleSystem>(true)) particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                 return clone;
             }
             catch
             {
-                if (clone != null) Object.DestroyImmediate(clone);
+                if (clone != null) UnityEngine.Object.DestroyImmediate(clone);
                 throw;
             }
             finally
