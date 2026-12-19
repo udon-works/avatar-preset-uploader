@@ -60,7 +60,8 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 if (record.wasPresent && !now.Contains(record.id))
                 {
-                    record.historicalName = settings.DisplayName(record);
+                    var priorName = settings.DisplayName(record);
+                    if (!string.IsNullOrWhiteSpace(priorName) && priorName != "Base combination") record.historicalName = priorName;
                     record.wasPresent = false;
                     if (record.decision != CombinationDecision.Pending)
                     {
@@ -80,7 +81,7 @@ namespace UdonWorks.AvatarPresetUploader
                     {
                         id = id, optionIds = new List<string>(ids), decision = CombinationDecision.Pending,
                         recommendedEnabled = true, wasPresent = true,
-                        blueprintId = "DEMO-" + id.Substring(5, Math.Min(8, id.Length - 5))
+                        blueprintId = DemoBlueprintId(id)
                     };
                     settings.combinations.Add(record);
                 }
@@ -94,9 +95,36 @@ namespace UdonWorks.AvatarPresetUploader
                 else record.optionIds = new List<string>(ids);
                 settings.EnsurePlatformRecords(id);
             }
+            foreach (var record in settings.combinations.Where(x => string.IsNullOrEmpty(x.blueprintId))) record.blueprintId = DemoBlueprintId(record.id);
+            foreach (var duplicate in settings.combinations.GroupBy(x => x.blueprintId, StringComparer.Ordinal).Where(x => x.Count() > 1))
+                foreach (var record in duplicate) record.blueprintId = DemoBlueprintId(record.id);
             var selected = settings.FindCombination(settings.selectedCombinationId);
             if (selected == null || !selected.wasPresent) settings.selectedCombinationId = settings.combinations.FirstOrDefault(x => x.wasPresent)?.id ?? "";
             SyncObsoleteUploads(settings);
+        }
+
+        public static Dictionary<string, string> CaptureHistoricalNames(AvatarPresetSettings settings)
+        {
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var record in settings.combinations.Where(x => x.wasPresent))
+            {
+                var name = settings.DisplayName(record);
+                if (!string.IsNullOrWhiteSpace(name) && name != "Base combination") names[record.id] = name;
+            }
+            return names;
+        }
+
+        public static void RestoreHistoricalNames(AvatarPresetSettings settings, Dictionary<string, string> names)
+        {
+            foreach (var pair in names)
+            {
+                var record = settings.FindCombination(pair.Key);
+                if (record != null && !record.wasPresent)
+                {
+                    record.historicalName = pair.Value;
+                    foreach (var upload in settings.obsoleteUploads.Where(x => x.combinationId == record.id)) upload.name = pair.Value;
+                }
+            }
         }
 
         public static void SyncObsoleteUploads(AvatarPresetSettings settings)
@@ -108,6 +136,11 @@ namespace UdonWorks.AvatarPresetUploader
             });
             foreach (var record in settings.combinations.Where(x => !x.wasPresent || x.decision == CombinationDecision.Disabled))
                 MoveUploadsToObsolete(settings, record);
+        }
+
+        internal static string DemoBlueprintId(string canonicalId)
+        {
+            return "DEMO-BP-" + (canonicalId.StartsWith("comb-", StringComparison.Ordinal) ? canonicalId.Substring(5) : canonicalId);
         }
 
         private static void MoveUploadsToObsolete(AvatarPresetSettings settings, CombinationRecord record)
@@ -140,12 +173,18 @@ namespace UdonWorks.AvatarPresetUploader
             }
         }
 
-        public static void Queue(AvatarPresetSettings settings, CombinationRecord combination)
+        public static void Queue(AvatarPresetSettings settings, CombinationRecord combination, bool allowLatestReupload = true, bool requirePreviousAttempt = false)
         {
             if (combination == null || !combination.wasPresent || combination.decision != CombinationDecision.Enabled) return;
-            foreach (var state in settings.platforms.Where(x => x.combinationId == combination.id && x.selected))
+            foreach (var state in settings.platforms.Where(x => x.combinationId == combination.id && x.selected && (!requirePreviousAttempt || !string.IsNullOrEmpty(x.attemptId))))
             {
-                if (state.upload == OperationStatus.Uploaded) continue;
+                if (state.build == OperationStatus.Queued || state.build == OperationStatus.Building || state.upload == OperationStatus.Queued || state.upload == OperationStatus.Uploading || state.upload == OperationStatus.Verifying) continue;
+                if (state.upload == OperationStatus.Uploaded && !allowLatestReupload) continue;
+                if (state.upload == OperationStatus.Uploaded && allowLatestReupload)
+                {
+                    state.build = OperationStatus.NotStarted;
+                    state.upload = OperationStatus.NotStarted;
+                }
                 if (!string.IsNullOrEmpty(state.error))
                 {
                     state.attempts.Add(new DemoAttemptRecord { attemptId = state.attemptId, build = state.build, upload = state.upload, error = state.error, rawLog = state.rawLog });
@@ -166,14 +205,23 @@ namespace UdonWorks.AvatarPresetUploader
                 state.progress = 0f;
                 state.error = "";
                 state.rawLog = "";
+                state.errorTargetId = "";
             }
         }
 
         public static void Tick(AvatarPresetSettings settings, float delta)
         {
+            if (settings.sharedFailurePaused) return;
             foreach (var state in settings.platforms)
             {
-                if (state.upload == OperationStatus.Verifying) { state.upload = OperationStatus.Uploaded; state.selected = false; continue; }
+                var combination = settings.FindCombination(state.combinationId);
+                if (combination == null || !combination.wasPresent || combination.decision != CombinationDecision.Enabled)
+                {
+                    if (state.build == OperationStatus.Queued || state.build == OperationStatus.Building || state.upload == OperationStatus.Queued || state.upload == OperationStatus.Uploading || state.upload == OperationStatus.Verifying)
+                    { state.build = OperationStatus.Canceled; state.upload = OperationStatus.Canceled; state.progress = 0f; }
+                    continue;
+                }
+                if (state.upload == OperationStatus.Verifying) { state.upload = OperationStatus.Uploaded; state.freshness = DemoFreshness.Latest; state.selected = false; state.selectionOverridden = false; continue; }
                 if (state.build == OperationStatus.Queued) state.build = OperationStatus.Building;
                 if (state.build == OperationStatus.Building)
                 {
@@ -183,9 +231,9 @@ namespace UdonWorks.AvatarPresetUploader
                         if (state.injectBuildFailure)
                         {
                             state.build = OperationStatus.BuildFailed;
-                            SetError(state, "DEMO BUILD FAILURE: simulated avatar validation rejected a sample target.", "Build stage", "No SDK was called.");
+                            SetError(settings, state, "DEMO BUILD FAILURE: simulated avatar validation rejected a sample target.", "Build stage", "No SDK was called.");
                         }
-                        else { state.build = OperationStatus.Built; state.progress = 0f; state.upload = OperationStatus.Queued; }
+                        else { state.build = OperationStatus.Built; state.progress = 0f; state.upload = OperationStatus.Queued; state.freshness = DemoFreshness.Update; }
                     }
                 }
                 else if (state.upload == OperationStatus.Queued) state.upload = OperationStatus.Uploading;
@@ -197,7 +245,7 @@ namespace UdonWorks.AvatarPresetUploader
                         if (state.injectUploadFailure)
                         {
                             state.upload = OperationStatus.UploadFailed;
-                            SetError(state, "DEMO UPLOAD FAILURE: simulated service did not accept the artifact.", "Upload stage", "No network request was made.");
+                            SetError(settings, state, "DEMO UPLOAD FAILURE: simulated service did not accept the artifact.", "Upload stage", "No network request was made.");
                         }
                         else { state.upload = OperationStatus.Verifying; state.progress = 1f; }
                     }
@@ -205,27 +253,72 @@ namespace UdonWorks.AvatarPresetUploader
             }
         }
 
-        private static void SetError(PlatformRecord state, string message, string stage, string lastLine)
+        private static void SetError(AvatarPresetSettings settings, PlatformRecord state, string message, string stage, string lastLine)
         {
             state.error = message;
             state.rawLog = "[DEMO] " + stage + Environment.NewLine + "[DEMO] Injected failure for " + state.platform + Environment.NewLine + lastLine;
+            var combination = settings.FindCombination(state.combinationId);
+            var targetId = combination == null ? null : combination.optionIds.Select(settings.FindOption).Where(x => x != null).SelectMany(x => x.targetIds).FirstOrDefault(x => AvatarPresetSettings.Resolve(x) != null);
+            state.errorTargetId = targetId ?? "";
         }
 
         public static void Cancel(AvatarPresetSettings settings)
         {
+            settings.sharedFailurePaused = false;
             foreach (var state in settings.platforms)
-                if (state.build == OperationStatus.Queued || state.build == OperationStatus.Building || state.upload == OperationStatus.Queued || state.upload == OperationStatus.Uploading)
+                if (state.build == OperationStatus.Queued || state.build == OperationStatus.Building || state.upload == OperationStatus.Queued || state.upload == OperationStatus.Uploading || state.upload == OperationStatus.Verifying)
                 {
-                    if (state.upload == OperationStatus.Uploading || state.upload == OperationStatus.Queued) state.build = OperationStatus.Built;
+                    if (state.upload == OperationStatus.Uploading || state.upload == OperationStatus.Queued || state.upload == OperationStatus.Verifying) state.build = OperationStatus.Built;
                     else state.build = OperationStatus.Canceled;
                     state.upload = OperationStatus.Canceled;
                     state.progress = 0f;
                 }
         }
 
+        public static void PauseForSharedFailure(AvatarPresetSettings settings)
+        {
+            settings.sharedFailurePaused = true;
+            settings.sharedFailureMessage = "DEMO SHARED FAILURE: simulated editor pipeline unavailable. All active targets are paused; no SDK or network was contacted.";
+        }
+
+        public static void ResumeAfterSharedFailure(AvatarPresetSettings settings) { settings.sharedFailurePaused = false; }
+
         public static bool HasWork(AvatarPresetSettings settings)
         {
             return settings.platforms.Any(x => x.build == OperationStatus.Queued || x.build == OperationStatus.Building || x.upload == OperationStatus.Queued || x.upload == OperationStatus.Uploading || x.upload == OperationStatus.Verifying);
+        }
+
+        public static string RunPlatformKey(PlatformRecord state) { return state.combinationId + "|" + state.platform; }
+
+        public static DemoFreshness Freshness(PlatformRecord state)
+        {
+            if (state == null) return DemoFreshness.Unknown;
+            return state.freshness;
+        }
+
+        public static int CountNewLatestSelections(IEnumerable<PlatformRecord> states)
+        {
+            return states.Count(x => !x.selected && Freshness(x) == DemoFreshness.Latest);
+        }
+
+        public static void SetSelections(IEnumerable<PlatformRecord> states, bool selected, bool nonLatestOnly)
+        {
+            foreach (var state in states)
+            {
+                if (selected && nonLatestOnly && Freshness(state) == DemoFreshness.Latest) { state.selected = false; state.selectionOverridden = true; continue; }
+                state.selected = selected;
+                state.selectionOverridden = true;
+            }
+        }
+
+        public static void MarkConfigurationChanged(AvatarPresetSettings settings)
+        {
+            foreach (var state in settings.platforms)
+            {
+                if (state.freshness == DemoFreshness.Latest)
+                    state.freshness = DemoFreshness.Update;
+                if (!state.selectionOverridden && state.freshness != DemoFreshness.Latest) state.selected = true;
+            }
         }
     }
 }

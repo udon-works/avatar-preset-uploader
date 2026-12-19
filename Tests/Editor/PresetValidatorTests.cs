@@ -1,6 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
 using NUnit.Framework;
+using UnityEngine.SceneManagement;
 using UnityEngine;
 
 namespace UdonWorks.AvatarPresetUploader.Tests
@@ -77,6 +80,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(record.wasPresent, Is.True);
             Assert.That(record.decision, Is.EqualTo(CombinationDecision.Pending));
             Assert.That(record.recommendedEnabled, Is.False);
+            Assert.That(record.confirmedBefore, Is.True);
             Assert.That(record.blueprintId, Is.EqualTo("DEMO-history"));
             Assert.That(record.historicalName, Is.EqualTo("Historic look"));
             choices.options.Remove(b);
@@ -85,6 +89,21 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             CombinationEngine.Reconcile(settings);
             Assert.That(record.decision, Is.EqualTo(CombinationDecision.Pending));
             Assert.That(record.recommendedEnabled, Is.False);
+        }
+
+        [Test]
+        public void HistoricalDisplayNameIsCapturedBeforeRemovingItsOption()
+        {
+            CombinationEngine.Reconcile(settings);
+            var record = settings.FindCombination(CombinationEngine.CanonicalId(new[] { b.id }));
+            settings.FindPlatform(record.id, UploadPlatform.Windows).upload = OperationStatus.Uploaded;
+            var historicalNames = CombinationEngine.CaptureHistoricalNames(settings);
+            choices.options.Remove(b);
+            CombinationEngine.Reconcile(settings);
+            CombinationEngine.RestoreHistoricalNames(settings, historicalNames);
+            Assert.That(record.wasPresent, Is.False);
+            Assert.That(record.historicalName, Is.EqualTo("Formal"));
+            Assert.That(settings.obsoleteUploads.Single(x => x.combinationId == record.id).name, Is.EqualTo("Formal"));
         }
 
         [Test]
@@ -113,8 +132,154 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(windows.build, Is.EqualTo(OperationStatus.Queued));
             Assert.That(android.build, Is.EqualTo(OperationStatus.NotStarted));
             windows.build = OperationStatus.Built; windows.upload = OperationStatus.Uploaded;
-            DemoPipeline.Queue(settings, c);
+            DemoPipeline.Queue(settings, c, false);
             Assert.That(windows.upload, Is.EqualTo(OperationStatus.Uploaded));
+        }
+
+        [Test]
+        public void BlueprintIdsAreUniqueForCanonicalCombinationsWithSharedPrefixes()
+        {
+            CombinationEngine.Reconcile(settings);
+            foreach (var record in settings.combinations) record.blueprintId = "DEMO-truncated-collision";
+            CombinationEngine.Reconcile(settings);
+            var ids = settings.combinations.Select(x => x.blueprintId).ToArray();
+            Assert.That(ids.Distinct().Count(), Is.EqualTo(ids.Length));
+            Assert.That(ids.All(x => x.StartsWith("DEMO-BP-")), Is.True);
+        }
+
+        [Test]
+        public void ExplicitLatestSelectionReuploadsButRetryNeverRepeatsSuccess()
+        {
+            CombinationEngine.Reconcile(settings);
+            var c = settings.combinations.First(); c.decision = CombinationDecision.Enabled;
+            var latest = settings.FindPlatform(c.id, UploadPlatform.Windows);
+            latest.upload = OperationStatus.Uploaded; latest.build = OperationStatus.Built;
+            latest.freshness = DemoFreshness.Latest; latest.selected = true; latest.attemptId = "windows-success";
+            var priorSuccess = settings.FindPlatform(c.id, UploadPlatform.Android);
+            priorSuccess.build = OperationStatus.Built; priorSuccess.upload = OperationStatus.Uploaded;
+            priorSuccess.freshness = DemoFreshness.Latest; priorSuccess.selected = true; priorSuccess.attemptId = "android-success";
+            var neverRun = settings.FindPlatform(c.id, UploadPlatform.IOS);
+            neverRun.selected = true; neverRun.attemptId = "";
+
+            DemoPipeline.Queue(settings, c, false, true);
+            Assert.That(latest.upload, Is.EqualTo(OperationStatus.Uploaded));
+            Assert.That(priorSuccess.upload, Is.EqualTo(OperationStatus.Uploaded));
+            Assert.That(neverRun.build, Is.EqualTo(OperationStatus.NotStarted));
+            priorSuccess.selected = false;
+            DemoPipeline.Queue(settings, c, true);
+            Assert.That(latest.build, Is.EqualTo(OperationStatus.Queued));
+            Assert.That(latest.upload, Is.EqualTo(OperationStatus.NotStarted));
+            Assert.That(priorSuccess.upload, Is.EqualTo(OperationStatus.Uploaded));
+            Assert.That(DemoPipeline.Freshness(priorSuccess), Is.EqualTo(DemoFreshness.Latest));
+        }
+
+        [Test]
+        public void NonLatestBulkSelectionDoesNotSelectLatestAndWarningCountsOnlyNewTargets()
+        {
+            var latest = new PlatformRecord { upload = OperationStatus.Uploaded, freshness = DemoFreshness.Latest };
+            var alreadySelectedLatest = new PlatformRecord { upload = OperationStatus.Uploaded, selected = true, freshness = DemoFreshness.Latest };
+            var fresh = new PlatformRecord { freshness = DemoFreshness.New };
+            var unknown = new PlatformRecord { freshness = DemoFreshness.Unknown };
+            var states = new[] { latest, alreadySelectedLatest, fresh, unknown };
+            Assert.That(DemoPipeline.CountNewLatestSelections(states), Is.EqualTo(1));
+            DemoPipeline.SetSelections(states, true, true);
+            Assert.That(latest.selected, Is.False);
+            Assert.That(alreadySelectedLatest.selected, Is.False);
+            Assert.That(fresh.selected, Is.True);
+            Assert.That(unknown.selected, Is.True);
+            DemoPipeline.SetSelections(states, false, false);
+            Assert.That(states.Any(x => x.selected), Is.False);
+        }
+
+        [Test]
+        public void ConfigurationChangeMarksLatestAsUpdateWithoutOverwritingManualSelection()
+        {
+            CombinationEngine.Reconcile(settings);
+            var platformRecords = settings.platforms.Take(3).ToArray();
+            platformRecords[0].upload = OperationStatus.Uploaded; platformRecords[0].freshness = DemoFreshness.Latest;
+            platformRecords[0].selected = false; platformRecords[0].selectionOverridden = false;
+            platformRecords[1].upload = OperationStatus.Uploaded; platformRecords[1].freshness = DemoFreshness.Latest;
+            platformRecords[1].selected = false; platformRecords[1].selectionOverridden = true;
+            platformRecords[2].upload = OperationStatus.Uploaded; platformRecords[2].freshness = DemoFreshness.Unknown;
+            platformRecords[2].selected = false; platformRecords[2].selectionOverridden = false;
+            DemoPipeline.MarkConfigurationChanged(settings);
+            Assert.That(platformRecords[0].upload, Is.EqualTo(OperationStatus.Uploaded));
+            Assert.That(platformRecords[0].freshness, Is.EqualTo(DemoFreshness.Update));
+            Assert.That(platformRecords[0].selected, Is.True);
+            Assert.That(platformRecords[1].freshness, Is.EqualTo(DemoFreshness.Update));
+            Assert.That(platformRecords[1].selected, Is.False);
+            Assert.That(platformRecords[2].freshness, Is.EqualTo(DemoFreshness.Unknown));
+            Assert.That(platformRecords[2].selected, Is.True);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PreviewCloneUsesOnlyDestinationSceneAndPreservesSource(bool dirty)
+        {
+            var activeBefore = SceneManager.GetActiveScene();
+            var sourceScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            GameObject source = null, clone = null;
+            try
+            {
+                SceneManager.SetActiveScene(sourceScene);
+                source = new GameObject("Source"); SceneManager.MoveGameObjectToScene(source, sourceScene);
+                var duplicateA = new GameObject("Duplicate"); duplicateA.transform.SetParent(source.transform, false);
+                var duplicateB = new GameObject("Duplicate"); duplicateB.transform.SetParent(source.transform, false);
+                duplicateB.SetActive(false);
+                if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene); else EditorSceneManager.MarkSceneClean(sourceScene);
+                bool wasDirty = sourceScene.isDirty; int rootCount = sourceScene.rootCount;
+
+                var previewScene = EditorSceneManager.NewPreviewScene();
+                try
+                {
+                    clone = PreviewCloneUtility.CloneInto(source, previewScene);
+                    Assert.That(clone.scene, Is.EqualTo(previewScene));
+                    Assert.That(PreviewCloneUtility.MapBySiblingIndices(source.transform, clone.transform, duplicateB.transform).gameObject.activeSelf, Is.False);
+                    Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
+                    Assert.That(source.activeSelf, Is.True);
+                    Assert.That(duplicateB.activeSelf, Is.False);
+                    Assert.That(sourceScene.isDirty, Is.EqualTo(wasDirty));
+                }
+                finally
+                {
+                    if (clone != null) Object.DestroyImmediate(clone);
+                    EditorSceneManager.ClosePreviewScene(previewScene);
+                }
+            }
+            finally
+            {
+                if (activeBefore.IsValid()) SceneManager.SetActiveScene(activeBefore);
+                if (sourceScene.IsValid()) EditorSceneManager.CloseScene(sourceScene, true);
+            }
+        }
+
+        [Test]
+        public void NativePreviewStageRestoresThePriorStageAndAcceptsSelectionUpdates()
+        {
+            var priorStage = StageUtility.GetCurrentStage();
+            var activeBefore = SceneManager.GetActiveScene();
+            var sourceScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            var source = new GameObject("Preview stage test source");
+            SceneManager.MoveGameObjectToScene(source, sourceScene);
+            var stage = ScriptableObject.CreateInstance<CombinationPreviewStage>();
+            try
+            {
+                SceneManager.SetActiveScene(sourceScene);
+                stage.Initialize(source, settings, new string[0], "Test");
+                StageUtility.GoToStage(stage, false);
+                Assert.That(StageUtility.GetCurrentStage(), Is.SameAs(stage));
+                stage.UpdateSelection(new[] { a.id }, "Changed selection");
+                StageUtility.GoToStage(priorStage, true);
+                Assert.That(StageUtility.GetCurrentStage(), Is.SameAs(priorStage));
+            }
+            finally
+            {
+                if (StageUtility.GetCurrentStage() == stage && priorStage != null) StageUtility.GoToStage(priorStage, true);
+                if (stage != null) Object.DestroyImmediate(stage);
+                if (source != null) Object.DestroyImmediate(source);
+                if (activeBefore.IsValid()) SceneManager.SetActiveScene(activeBefore);
+                if (sourceScene.IsValid()) EditorSceneManager.CloseScene(sourceScene, true);
+            }
         }
 
         [Test]
@@ -131,9 +296,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(state.build, Is.EqualTo(OperationStatus.Built));
             Assert.That(state.upload, Is.EqualTo(OperationStatus.UploadFailed));
             Assert.That(state.error, Does.Contain("DEMO UPLOAD FAILURE"));
+            var concurrentSuccess = settings.FindPlatform(c.id, UploadPlatform.Android);
+            Assert.That(concurrentSuccess.upload, Is.EqualTo(OperationStatus.Verifying));
+            var concurrentAttempt = concurrentSuccess.attemptId;
             var failedAttempt = state.attemptId;
             state.injectUploadFailure = false;
             DemoPipeline.Queue(settings, c);
+            Assert.That(concurrentSuccess.upload, Is.EqualTo(OperationStatus.Verifying));
+            Assert.That(concurrentSuccess.attemptId, Is.EqualTo(concurrentAttempt));
             Assert.That(state.attempts.Count, Is.EqualTo(1));
             Assert.That(state.attempts[0].attemptId, Is.EqualTo(failedAttempt));
             Assert.That(state.attempts[0].upload, Is.EqualTo(OperationStatus.UploadFailed));
@@ -160,6 +330,41 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
+        public void SharedFailurePausesAllActiveTargetsUntilExplicitResume()
+        {
+            CombinationEngine.Reconcile(settings);
+            var c = settings.combinations.First(); c.decision = CombinationDecision.Enabled;
+            var windows = settings.FindPlatform(c.id, UploadPlatform.Windows);
+            var android = settings.FindPlatform(c.id, UploadPlatform.Android);
+            DemoPipeline.Queue(settings, c);
+            DemoPipeline.PauseForSharedFailure(settings);
+            DemoPipeline.Tick(settings, 3f);
+            Assert.That(windows.build, Is.EqualTo(OperationStatus.Queued));
+            Assert.That(android.build, Is.EqualTo(OperationStatus.Queued));
+            DemoPipeline.ResumeAfterSharedFailure(settings);
+            DemoPipeline.Tick(settings, 3f);
+            Assert.That(windows.build, Is.EqualTo(OperationStatus.Built));
+            Assert.That(android.build, Is.EqualTo(OperationStatus.Built));
+        }
+
+        [Test]
+        public void IsolatedBuildFailureDoesNotStopOtherPlatformAndDisabledRunIsCanceled()
+        {
+            CombinationEngine.Reconcile(settings);
+            var c = settings.combinations.First(); c.decision = CombinationDecision.Enabled;
+            var windows = settings.FindPlatform(c.id, UploadPlatform.Windows);
+            var android = settings.FindPlatform(c.id, UploadPlatform.Android);
+            windows.injectBuildFailure = true;
+            DemoPipeline.Queue(settings, c);
+            DemoPipeline.Tick(settings, 3f);
+            Assert.That(windows.build, Is.EqualTo(OperationStatus.BuildFailed));
+            Assert.That(android.build, Is.EqualTo(OperationStatus.Built));
+            c.decision = CombinationDecision.Disabled;
+            DemoPipeline.Tick(settings, 1f);
+            Assert.That(android.upload, Is.EqualTo(OperationStatus.Canceled));
+        }
+
+        [Test]
         public void RestartRecoveryResumesInProgressAndPreservesSuccessfulOperations()
         {
             settings.platforms.Add(new PlatformRecord { combinationId = "c", platform = UploadPlatform.Windows, build = OperationStatus.Building });
@@ -178,15 +383,28 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
-        public void ThumbnailCacheCreatesOnDemandAndDestroysTextures()
+        public void ThumbnailCacheInvalidatesConfigurationAndBoundsPlaceholderResources()
         {
             var cache = new CombinationThumbnailCache();
-            var first = cache.Get("visible-card");
+            var firstCombination = new CombinationRecord { id = "one", optionIds = new List<string> { a.id } };
+            string label;
+            var first = cache.Get("visible-card", null, settings, firstCombination, out label);
             Assert.That(cache.Count, Is.EqualTo(1));
-            Assert.That(cache.Get("visible-card"), Is.SameAs(first));
+            Assert.That(label, Is.EqualTo("No source avatar"));
+            Assert.That(cache.Get("visible-card", null, settings, firstCombination, out label), Is.SameAs(first));
+            firstCombination.optionIds = new List<string> { b.id };
+            cache.Get("visible-card", null, settings, firstCombination, out label);
+            Assert.That(cache.Count, Is.EqualTo(2));
+            for (int i = 0; i < 60; i++) cache.Get("card-" + i, null, settings, firstCombination, out label);
+            Assert.That(cache.Count, Is.LessThanOrEqualTo(48));
+            var resident = cache.Get("resident", null, settings, firstCombination, out label);
+            cache.Invalidate();
+            Assert.That(cache.Count, Is.Zero);
+            Assert.That(resident == null, Is.True);
+            resident = cache.Get("after-invalidation", null, settings, firstCombination, out label);
             cache.Dispose();
             Assert.That(cache.Count, Is.Zero);
-            Assert.That(first == null, Is.True);
+            Assert.That(resident == null, Is.True);
         }
 
         [Test]

@@ -9,6 +9,7 @@ namespace UdonWorks.AvatarPresetUploader
     public enum UploadPlatform { Windows, Android, IOS }
     public enum CombinationDecision { Pending, Enabled, Disabled }
     public enum OperationStatus { NotStarted, Queued, Building, Built, Uploading, Uploaded, BuildFailed, UploadFailed, Canceled, Verifying }
+    public enum DemoFreshness { Unknown, New, Update, Latest }
     public enum FilterChoice { Any, Include, Exclude }
 
     [Serializable] public sealed class PresetOption { public string id = Guid.NewGuid().ToString("N"); public string name = "New option"; public List<string> targetIds = new List<string>(); }
@@ -32,15 +33,18 @@ namespace UdonWorks.AvatarPresetUploader
         public string combinationId;
         public UploadPlatform platform;
         public bool selected;
+        public bool selectionOverridden;
         public OperationStatus build = OperationStatus.NotStarted;
         public OperationStatus upload = OperationStatus.NotStarted;
         public string error = "";
         public string rawLog = "";
+        public string errorTargetId = "";
         public string attemptId = "";
         public List<DemoAttemptRecord> attempts = new List<DemoAttemptRecord>();
         public bool injectBuildFailure;
         public bool injectUploadFailure;
         public float progress;
+        public DemoFreshness freshness = DemoFreshness.Unknown;
     }
     [Serializable] public sealed class DemoAttemptRecord
     {
@@ -59,6 +63,7 @@ namespace UdonWorks.AvatarPresetUploader
         public List<ExclusionRule> rules = new List<ExclusionRule>();
         public List<CombinationRecord> combinations = new List<CombinationRecord>();
         public List<PlatformRecord> platforms = new List<PlatformRecord>();
+        public List<string> runPlatformKeys = new List<string>();
         public List<ObsoleteUpload> obsoleteUploads = new List<ObsoleteUpload>();
         public List<string> expandedFilters = new List<string>();
         public string selectedCombinationId = "";
@@ -68,6 +73,9 @@ namespace UdonWorks.AvatarPresetUploader
         public bool showObsolete;
         public bool failNextBuild;
         public bool failNextUpload;
+        public bool failNextSharedFailure;
+        public bool sharedFailurePaused;
+        public string sharedFailureMessage = "";
 
         public GameObject AvatarRoot { get { return Resolve(avatarRootId); } }
         public static GameObject Resolve(string id) { if (string.IsNullOrEmpty(id)) return null; GlobalObjectId gid; return GlobalObjectId.TryParse(id, out gid) ? GlobalObjectId.GlobalObjectIdentifierToObjectSlow(gid) as GameObject : null; }
@@ -78,6 +86,6 @@ namespace UdonWorks.AvatarPresetUploader
         public PlatformRecord FindPlatform(string id, UploadPlatform platform) { return platforms.Find(x => x.combinationId == id && x.platform == platform); }
         public string DisplayName(CombinationRecord c) { if (c == null) return "(missing combination)"; if (!string.IsNullOrWhiteSpace(c.nameOverride)) return c.nameOverride; if (!c.wasPresent && !string.IsNullOrWhiteSpace(c.historicalName)) return c.historicalName; var names = new List<string>(); foreach (var g in groups) foreach (var o in g.options) if (c.optionIds.Contains(o.id)) names.Add(o.name); return names.Count == 0 ? "Base combination" : string.Join(" + ", names.ToArray()); }
         public static readonly UploadPlatform[] AllPlatforms = { UploadPlatform.Windows, UploadPlatform.Android, UploadPlatform.IOS };
-        public void EnsurePlatformRecords(string id) { foreach (var p in AllPlatforms) if (FindPlatform(id, p) == null) platforms.Add(new PlatformRecord { combinationId = id, platform = p, selected = true }); }
+        public void EnsurePlatformRecords(string id) { foreach (var p in AllPlatforms) if (FindPlatform(id, p) == null) platforms.Add(new PlatformRecord { combinationId = id, platform = p, selected = true, freshness = DemoFreshness.New }); }
     }
 }

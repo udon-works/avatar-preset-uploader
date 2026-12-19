@@ -1,6 +1,6 @@
-# Avatar Preset Uploader
+﻿# Avatar Preset Uploader
 
-A Unity Editor interaction prototype for the next Avatar Preset Uploader milestone. It generates combinations from configured feature groups, records decisions by stable option identity, previews a selected card in an isolated Scene stage, and presents a simulated multi-platform build and upload workflow.
+An interactive Unity Editor prototype for configuring avatar feature combinations, reviewing isolated previews, and exploring a simulated multi-platform build and publish flow.
 
 - Package: `io.github.udon-works.avatar-preset-uploader`
 - Unity target: **2022.3.22f1**
@@ -10,39 +10,51 @@ A Unity Editor interaction prototype for the next Avatar Preset Uploader milesto
 
 1. Create a disposable Unity **2022.3.22f1** project. Do not use a personal avatar project or Varg.
 2. Add this repository as a local package. For a copy at `Packages/AvatarPresetUploader`, add `"io.github.udon-works.avatar-preset-uploader": "file:AvatarPresetUploader"` to `Packages/manifest.json`.
-3. Open **Tools > Udon Works > Avatar Preset Uploader**. The first launch creates a project settings asset with sample groups and automatically generated combinations.
-4. Use the numbered tabs freely. Configure a source avatar or prefab, feature groups/options and target references, then apply changes to regenerate combinations.
+3. Open **Tools > Udon Works > Avatar Preset Uploader**. The first launch creates project settings with sample groups and combinations.
+4. Navigate the numbered tabs freely. Configure one source avatar or prefab, feature groups/options and target references, then apply changes to regenerate combinations.
 
-Choose One groups generate zero or one selected option. Multiple Allowed groups generate every subset, including the empty subset. Exclusion rules remove invalid combinations. Option IDs form the canonical combination key; names and group order do not. Disappeared combination records, name overrides, demo Blueprint IDs and platform history remain in project settings. A reappearing combination returns as Pending with its previous confirmed decision as the recommendation.
+Choose One groups generate zero or one option. Multiple Allowed groups generate all subsets, including the empty subset. Exclusion rules remove invalid combinations. Stable option IDs form canonical combination identities; display names and group ordering do not affect identity. Disappeared combinations keep their historical display name, demo Blueprint ID, decision history and per-platform state. Reappearing combinations become Pending and recommend the last confirmed decision.
 
-In **Combinations**, the left filters combine with AND. Cards are generated on demand as deterministic demo thumbnails and cached until the window closes. Selecting a card changes its detail independently of its enabled state. Confirm Pending decisions on the card or use the pending-only bulk menu; the menu offers filtered and all-pending scopes. Enabled-state bulk actions also state their filtered or all scope.
+## Combinations
 
-In **Build & Publish**, only confirmed Enabled combinations appear. Windows, Android and iOS selections are independent. Use row, column and whole-table controls; selecting a target marked Uploaded opens one aggregate warning for that action. The fixed header and footer remain in place while visible table rows are drawn. **Demo failure** can inject a one-shot build or upload failure. Failed cells open details; retries keep successful stages and resume unfinished work. The local operation records persist in the settings asset. **Obsolete uploads** lists successful demo records for disabled or disappeared combinations; deletion requires confirmation and removes only the local simulated record.
+The left filters combine with AND and include collapsible option filters, decision/history, upload freshness/execution failure and name search. The visible card grid renders thumbnails on demand in isolated Preview Scenes and prioritizes cards in the visible scroll rows. The LRU cache holds at most 48 textures and is invalidated by Configure edits; rendered images say **Rendered preview · DEMO**. If there is no source or rendering fails, the card shows a labeled placeholder. Selecting a card changes its details and any open Scene preview independently of its enabled state. Name overrides are edited in the selected-card detail.
+
+The native Scene view preview is cloned directly into Unity's `PreviewSceneStage` scene. Registered target state is applied to that clone by sibling-index correspondence, so duplicate object names are safe. Closing the preview returns to the stage that was open before it; leaving the preview through Unity navigation does not force navigation back. The source hierarchy and dirty flag are not intentionally changed. Unity invokes clone lifecycle callbacks during instantiation before the prototype can disable non-rendering behaviours and colliders or stop particles; scripts with `Awake` or `OnEnable` external side effects may therefore still cause effects outside the clone. This cannot be guaranteed safe for arbitrary avatar scripts and must be checked in the isolated host project.
+
+Pending decisions remain unconfirmed until chosen. The pending-only bulk menu supports recommendation/opposite recommendation/enable all/disable all and filtered/all scope. Enabled-state bulk controls are separate from publish selection and state their scope.
+
+## Build & Publish
+
+Only confirmed Enabled combinations are eligible; Pending rows remain excluded and are counted in the fixed header. Windows, Android and iOS are independently selectable per combination with row, column and whole-table controls. The fixed header/footer surround a virtualized scrolling matrix. Freshness (New/Update/Latest/Unknown) is displayed separately from operation status. Source, target, group-mode, option-membership or exclusion changes mark known Latest records Update and select them by default unless a manual selection override exists. Selecting newly selected Latest targets shows one aggregate modal with cancel, select non-latest only, or select all. Reset selection follows the demo freshness recommendation and clears manual overrides.
+
+All execution is local simulation. The UI displays operation progress and retains an operation-key snapshot across editor restart. Build/upload failures are per target and unrelated targets continue. The shared-failure demo injection pauses all work until resumed. Cancellation leaves successful operations intact. A normal new run explicitly selecting a Latest target starts a new simulated build/upload attempt; the error-panel retry path excludes Uploaded operations and reuses a successful Built stage. This is deterministic demo state, not SDK behavior or remote freshness verification.
+
+Failure cells open an adjacent error detail panel with combination/platform, failed stage, error text, related source target when identifiable, raw log, copy and previous/next failure navigation. Obsolete upload management lists successful demo records for disabled or disappeared combinations; explicit deletion with confirmation removes only the local simulated record.
 
 ## EditMode tests
 
-The focused suite is in `Tests/Editor/PresetValidatorTests.cs`. It covers empty/one/multiple combination generation, exclusions, canonical identity under rename/reorder, reappearance recommendations and obsolete history, pending-only scoped actions, independent platforms, build/upload failure and retry, cancellation, restart recovery, serialization, and thumbnail cache disposal.
+The focused suite is in `Tests/Editor/PresetValidatorTests.cs`. It covers empty/one/multiple combination generation, exclusions, canonical identity, name history, reappearance recommendations, unique Blueprint IDs, pending-only actions, platform selection, latest reupload versus retry, build/upload failure, cancellation, shared-failure pause/resume, restart state, direct Preview Scene clone isolation for clean and dirty source scenes, duplicate object names, thumbnail cache invalidation/bounds, disposal and serialization.
 
-To run it, use an isolated Unity 2022.3.22f1 project with Unity Test Framework installed, add this package locally, then open **Window > General > Test Runner > EditMode** and run the package tests. The tests use transient settings and textures; they do not create a source avatar project, contact SDK services, or modify Varg.
+Run the suite in a disposable **Unity 2022.3.22f1** project with Unity Test Framework installed. Add this package locally, then open **Window > General > Test Runner > EditMode** and run the package tests. Tests create their own temporary settings, textures and scenes. They do not contact SDK services or modify Varg.
 
-## Host UI and scene verification
+## Host UI and scene verification still required
 
-The implementation environment did not contain Unity, so the following Unity runtime checks remain unverified. Run them in the isolated project above and retain screenshots of the Combinations and Build & Publish tabs at approximately **1200×800** and the minimum supported **620×440** window size.
+Unity is unavailable in the implementation VM, so the following checks and screenshots have **not been run**. Run them in the isolated project and keep screenshots of the Combinations and Build & Publish tabs at approximately **1200×800** and the minimum supported **620×440** window size.
 
-1. In Configure, test an empty setup, one Choose One group, and a Multiple Allowed group with two options. Apply and confirm the resulting counts (1, 2, and 4 before exclusions); add an exclusion and verify its combinations disappear.
-2. Rename an option and move its group up/down. Confirm the canonical IDs remain the same. Confirm one combination Enabled, remove one of its options, apply, restore that option with the same option record, and apply again. Confirm it returns Pending with its previous recommendation and keeps its demo Blueprint ID/history.
-3. In Combinations, exercise each option's Any/Include/Exclude filter with more than one active condition, name search, pending, enabled/disabled and upload filters, reset, recommendation/opposite/enable-all/disable-all actions, filtered versus all scopes, and bulk enabled-state actions. Verify confirmed cards do not change under pending-only actions.
-4. Assign a disposable source avatar in the isolated project. Capture a clean scene's hierarchy, object active states, scene dirty flag and Undo state. Open the isolated Scene preview, orbit/pan/zoom, close it, and verify the prior stage and captured source state are unchanged. Repeat with a scene that was already dirty; verify it remains dirty and its edits remain. Close the editor window while preview is open and verify stage restoration. Confirm thumbnail textures are disposed when the window closes.
-5. Enable a combination and run one platform, then run another platform for the same combination. Verify independent selections and statuses. Exercise row, column and whole-table select/clear, including mixed states. Manually select an Uploaded target and verify the warning's cancel, non-latest-only and select-all choices. Confirm Pending combinations never enter the table.
-6. Inject and inspect a build failure, retry; inject and inspect an upload failure, retry; cancel an active simulation; close/reopen the window during an active operation. Confirm success is not repeated and only unfinished work resumes. Check verifying, queued, building, built, uploading, uploaded, canceled and both failure states.
-7. After a successful demo upload, disable or remove that combination and regenerate. Open obsolete-upload management, cancel a deletion once, then explicitly delete a mock record and confirm only its local record is removed.
+1. Configure no groups, one Choose One option, and two Multiple Allowed options; verify 1, 2 and 4 combinations, then add an exclusion and verify the excluded rows disappear.
+2. Rename an option and reorder its group; confirm canonical IDs persist. Confirm a combination, remove and restore its option record, and verify it returns Pending with the prior recommendation, historical name and Blueprint ID. Also remove an option with a multi-option historical display name and verify the full name is retained.
+3. Scroll the grid and confirm only visible cards render. Change source, target references and group configuration; verify thumbnails refresh. Exercise option filters, pending/history, freshness/failure and name search, reset, every pending bulk action, filtered/all scopes, and enabled-state controls.
+4. Assign a disposable source avatar. Test an original scene that is clean and another already dirty. Record hierarchy, active states, scene dirty flag, active stage and Undo state; open the Scene preview, orbit/pan/zoom, select another card while it remains open, then close. Confirm the prior stage and source scene state are preserved. Repeat by navigating to another stage while the preview is open and by closing the tool window. Check thumbnail texture cleanup.
+5. Select and run one platform, then another. Exercise individual/row/column/table selection and mixed tri-state controls. Test latest warning cancel, non-latest-only and select-all, including newly selected counts. Verify Pending combinations never appear in or enter execution.
+6. Inject a build failure, upload failure and shared pipeline pause. Inspect error details and related target selection, retry, cancel, resume, and close/reopen the window during execution. Confirm retry does not repeat success; normal explicit Latest selection does start a new attempt; restart resumes only unfinished work.
+7. After a simulated upload, disable or remove the combination. Cancel an obsolete-record deletion once, then explicitly delete a mock record and verify only that local record disappears.
 
-## Prototype boundaries and unresolved limitations
+## Prototype boundaries
 
-- Every build, upload, failure, Blueprint ID and deletion shown by this prototype is deterministic local demo state. No VRChat SDK, authentication, network call, real remote reconciliation or real deletion is implemented.
-- Thumbnails are generated demo swatches, not rendered avatar variants. The card grid exercises visible-card lazy creation, cache reuse and disposal; it does not establish avatar thumbnail rendering performance.
-- The Scene preview clones the assigned source into Unity's PreviewSceneStage and applies registered target active states to that clone. Compatibility with every source type, prefab stage, NDMF, Modular Avatar, custom editor scripts and Unity editor lifecycle has not been verified. Run the host scene checks before relying on this preview behavior.
-- Fingerprints, change detection, artifact reuse/retention, real concurrent build/upload scheduling and uncertain remote outcome reconciliation require a later approved SDK integration. Unknown real remote state is not represented as latest in this prototype.
-- The generated combination set can grow exponentially with Multiple Allowed options. This prototype does not include size/rank filtering or a large-set stress-tested cache budget.
+- There are no VRChat SDK, authentication, network, real build/upload, remote version check/reconciliation or remote deletion calls. All statuses and Blueprint IDs are clearly demo state.
+- Clone `Awake`/`OnEnable` callbacks can run before behaviours are disabled. Arbitrary source scripts are not proven side-effect-free.
+- Thumbnail framing assumes a conventional avatar facing +Z. Custom camera framing, materials/shaders and unusual renderer setups need Unity host review; no-source or failed renders use a labeled placeholder.
+- No fingerprints, valid artifact reuse/retention, remote reconciliation, real SDK concurrency or metadata-only update classification are implemented. Unknown remote state is not inferred from local records.
+- Multiple Allowed group generation is exponential. Large-set UI and rendering performance have not been profiled.
 
-No package release, VPM listing update or real SDK integration is part of this prototype milestone.
+No release, VPM listing update or real SDK integration is part of this prototype milestone.

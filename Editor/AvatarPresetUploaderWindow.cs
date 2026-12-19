@@ -42,6 +42,7 @@ namespace UdonWorks.AvatarPresetUploader
         void Resume() { DemoPipeline.RecoverInterrupted(settings); }
         void Tick()
         {
+            if (previewOpen && StageUtility.GetCurrentStage() != previewStage) ReleasePreviewAfterExternalNavigation();
             if (settings == null || !DemoPipeline.HasWork(settings)) return;
             var now = EditorApplication.timeSinceStartup; DemoPipeline.Tick(settings, Mathf.Clamp((float)(now - lastTick), 0, .25f)); lastTick = now;
             EditorUtility.SetDirty(settings); ScheduleSave(); Repaint();
@@ -54,6 +55,7 @@ namespace UdonWorks.AvatarPresetUploader
         void OnGUI()
         {
             if (!settings) settings = LoadOrCreate();
+            string beforeConfiguration = ContentConfigurationKey();
             var oldTab = tab; GUILayout.Space(5); GUILayout.Label("Avatar Preset Uploader / INTERACTIVE PROTOTYPE", EditorStyles.largeLabel);
             EditorGUILayout.HelpBox("DEMO ONLY · Build, upload, preview, error and deletion flows are simulated. No SDK or network calls.", MessageType.Info);
             int pendingCount = settings.combinations.Count(x => x.wasPresent && x.decision == CombinationDecision.Pending);
@@ -63,6 +65,18 @@ namespace UdonWorks.AvatarPresetUploader
             EditorGUI.BeginChangeCheck();
             if (tab == 0) DrawConfigure(); else if (tab == 1) DrawCombinations(); else DrawPublish(contentTop);
             if (EditorGUI.EndChangeCheck()) { CombinationEngine.SyncObsoleteUploads(settings); EditorUtility.SetDirty(settings); ScheduleSave(); }
+            if (!string.Equals(beforeConfiguration, ContentConfigurationKey(), StringComparison.Ordinal))
+            {
+                thumbnails.Invalidate(); CombinationEngine.MarkConfigurationChanged(settings);
+                EditorUtility.SetDirty(settings); ScheduleSave();
+            }
+        }
+        string ContentConfigurationKey()
+        {
+            var groups = settings.groups.OrderBy(x => x.id, StringComparer.Ordinal).Select(g => g.id + ":" + g.mode + ":" +
+                string.Join(",", g.options.OrderBy(o => o.id, StringComparer.Ordinal).Select(o => o.id + "[" + string.Join(";", o.targetIds.OrderBy(t => t, StringComparer.Ordinal).ToArray()) + "]").ToArray()));
+            var rules = settings.rules.Select(r => r.firstOptionId + "/" + r.secondOptionId).OrderBy(x => x, StringComparer.Ordinal);
+            return AvatarPresetSettings.GetObjectId(settings.AvatarRoot) + "|" + string.Join("|", groups.ToArray()) + "|" + string.Join("|", rules.ToArray());
         }
 
         void DrawConfigure()
@@ -78,13 +92,13 @@ namespace UdonWorks.AvatarPresetUploader
                 g.name = EditorGUILayout.TextField("Group", g.name); g.mode = (GroupMode)EditorGUILayout.EnumPopup(g.mode, GUILayout.Width(150));
                 if (GUILayout.Button("↑", GUILayout.Width(26)) && gi > 0) { settings.groups.RemoveAt(gi); settings.groups.Insert(gi - 1, g); Save("Move group up"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
                 if (GUILayout.Button("↓", GUILayout.Width(26)) && gi < settings.groups.Count - 1) { settings.groups.RemoveAt(gi); settings.groups.Insert(gi + 1, g); Save("Move group down"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
-                if (GUILayout.Button("Remove", GUILayout.Width(62))) { settings.groups.RemoveAt(gi); CombinationEngine.Reconcile(settings); Save("Remove group"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
+                if (GUILayout.Button("Remove", GUILayout.Width(62))) { var oldNames = CombinationEngine.CaptureHistoricalNames(settings); settings.groups.RemoveAt(gi); CombinationEngine.Reconcile(settings); CombinationEngine.RestoreHistoricalNames(settings, oldNames); Save("Remove group"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
                 EditorGUILayout.EndHorizontal();
                 for (int oi = 0; oi < g.options.Count; oi++)
                 {
                     var o = g.options[oi]; EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal();
                     o.name = EditorGUILayout.TextField("Option", o.name);
-                    if (GUILayout.Button("Remove", GUILayout.Width(62))) { g.options.RemoveAt(oi); CombinationEngine.Reconcile(settings); Save("Remove option"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
+                    if (GUILayout.Button("Remove", GUILayout.Width(62))) { var oldNames = CombinationEngine.CaptureHistoricalNames(settings); g.options.RemoveAt(oi); CombinationEngine.Reconcile(settings); CombinationEngine.RestoreHistoricalNames(settings, oldNames); Save("Remove option"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
                     EditorGUILayout.EndHorizontal();
                     for (int ti = 0; ti < o.targetIds.Count; ti++) { var before = AvatarPresetSettings.Resolve(o.targetIds[ti]); var after = (GameObject)EditorGUILayout.ObjectField("Target", before, typeof(GameObject), true); if (after != before) { o.targetIds[ti] = AvatarPresetSettings.GetObjectId(after); Save("Set option target"); } }
                     if (GUILayout.Button("Add target")) { o.targetIds.Add(""); Save("Add target"); } EditorGUILayout.EndVertical();
@@ -131,8 +145,8 @@ namespace UdonWorks.AvatarPresetUploader
             if (GUILayout.Button("Any decision")) decisionFilter = -1; if (GUILayout.Button("Pending only")) decisionFilter = 0; if (GUILayout.Button("Enabled")) decisionFilter = 1; if (GUILayout.Button("Disabled")) decisionFilter = 2;
             EditorGUILayout.LabelField("Pending history", EditorStyles.boldLabel);
             if (GUILayout.Button("Any pending")) pendingHistoryFilter = -1; if (GUILayout.Button("New pending")) pendingHistoryFilter = 0; if (GUILayout.Button("Reappeared pending")) pendingHistoryFilter = 1;
-            EditorGUILayout.LabelField("Upload status", EditorStyles.boldLabel);
-            if (GUILayout.Button("Any upload")) uploadFilter = -1; if (GUILayout.Button("Unpublished / unknown")) uploadFilter = 0; if (GUILayout.Button("Uploaded")) uploadFilter = 1; if (GUILayout.Button("Failed")) uploadFilter = 2;
+            EditorGUILayout.LabelField("Freshness / execution", EditorStyles.boldLabel);
+            if (GUILayout.Button("Any freshness / status")) uploadFilter = -1; if (GUILayout.Button("Not latest")) uploadFilter = 0; if (GUILayout.Button("Latest")) uploadFilter = 1; if (GUILayout.Button("Execution failed")) uploadFilter = 2;
             EditorGUILayout.EndScrollView(); EditorGUILayout.EndVertical();
         }
         List<CombinationRecord> Visible()
@@ -147,9 +161,9 @@ namespace UdonWorks.AvatarPresetUploader
             if (pendingHistoryFilter == 0 && (c.decision != CombinationDecision.Pending || c.confirmedBefore) || pendingHistoryFilter == 1 && (c.decision != CombinationDecision.Pending || !c.confirmedBefore)) return false;
             if (uploadFilter >= 0)
             {
-                bool uploaded = settings.platforms.Any(p => p.combinationId == c.id && p.upload == OperationStatus.Uploaded);
+                bool latest = settings.platforms.Any(p => p.combinationId == c.id && DemoPipeline.Freshness(p) == DemoFreshness.Latest);
                 bool failed = settings.platforms.Any(p => p.combinationId == c.id && (p.build == OperationStatus.BuildFailed || p.upload == OperationStatus.UploadFailed));
-                if (uploadFilter == 0 && uploaded || uploadFilter == 1 && !uploaded || uploadFilter == 2 && !failed) return false;
+                if (uploadFilter == 0 && latest || uploadFilter == 1 && !latest || uploadFilter == 2 && !failed) return false;
             }
             return true;
         }
@@ -178,9 +192,12 @@ namespace UdonWorks.AvatarPresetUploader
         {
             GUIStyle cardStyle = c.id == settings.selectedCombinationId ? GUI.skin.FindStyle("selectionRect") ?? EditorStyles.helpBox : EditorStyles.helpBox;
             EditorGUILayout.BeginVertical(cardStyle, GUILayout.Width(160), GUILayout.Height(142));
-            bool imageSelected = GUILayout.Button(thumbnails.Get(c.id), GUIStyle.none, GUILayout.Width(148), GUILayout.Height(68));
+            string thumbnailLabel;
+            var thumbnail = thumbnails.Get(c.id, settings.AvatarRoot, settings, c, out thumbnailLabel);
+            bool imageSelected = GUILayout.Button(thumbnail, GUIStyle.none, GUILayout.Width(148), GUILayout.Height(68));
+            GUILayout.Label(thumbnailLabel, EditorStyles.miniLabel, GUILayout.Height(14));
             bool nameSelected = GUILayout.Button(settings.DisplayName(c), EditorStyles.boldLabel, GUILayout.Height(24));
-            if (imageSelected || nameSelected) { settings.selectedCombinationId = c.id; Save("Select card preview"); }
+            if (imageSelected || nameSelected) { settings.selectedCombinationId = c.id; UpdateOpenPreview(c); Save("Select card preview"); }
             GUILayout.Label(Decision(c), EditorStyles.miniLabel); EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(c.decision != CombinationDecision.Pending))
             { if (GUILayout.Button("Enable")) Confirm(c, true); if (GUILayout.Button("Disable")) Confirm(c, false); }
@@ -189,7 +206,9 @@ namespace UdonWorks.AvatarPresetUploader
         void DrawDetail(CombinationRecord c)
         {
             EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal(); EditorGUILayout.LabelField("Selected card", EditorStyles.boldLabel);
-            c.nameOverride = EditorGUILayout.TextField("Name override", c.nameOverride, GUILayout.MaxWidth(420)); EditorGUILayout.EndHorizontal();
+            EditorGUI.BeginChangeCheck(); c.nameOverride = EditorGUILayout.TextField("Name override", c.nameOverride, GUILayout.MaxWidth(420));
+            bool renamed = EditorGUI.EndChangeCheck(); EditorGUILayout.EndHorizontal();
+            if (renamed) UpdateOpenPreview(c);
             EditorGUILayout.LabelField("Canonical ID: " + c.id, EditorStyles.miniLabel); EditorGUILayout.LabelField("Decision: " + Decision(c));
             if (GUILayout.Button(previewOpen ? "Close isolated Scene preview" : "Open isolated Scene preview · DEMO")) TogglePreview(c);
             if (previewOpen) EditorGUILayout.HelpBox("Scene view shows a disposable preview stage. Orbit, pan and zoom there; closing restores the previous stage.", MessageType.Info);
@@ -223,22 +242,24 @@ namespace UdonWorks.AvatarPresetUploader
             var eligible = settings.combinations.Where(c => c.wasPresent && c.decision == CombinationDecision.Enabled).ToList();
             int pending = settings.combinations.Count(c => c.wasPresent && c.decision == CombinationDecision.Pending);
             int selected = settings.platforms.Count(p => p.selected && IsEligible(p.combinationId));
-            var runOperations = settings.platforms.Where(p => !string.IsNullOrEmpty(p.attemptId) && IsEligible(p.combinationId)).ToList();
+            var runOperations = settings.platforms.Where(p => settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(p))).ToList();
             int completed = runOperations.Count(p => p.upload == OperationStatus.Uploaded || p.build == OperationStatus.BuildFailed || p.upload == OperationStatus.UploadFailed || p.upload == OperationStatus.Canceled);
             GUI.BeginGroup(new Rect(0, top, position.width, head), EditorStyles.toolbar);
-            GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel); GUILayout.Label("Eligible avatars " + eligible.Count + "   Selected operations " + selected + "   Run progress " + completed + "/" + runOperations.Count + "   Pending excluded " + pending, EditorStyles.miniLabel); GUI.EndGroup();
+            GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel); GUILayout.Label("Eligible " + eligible.Count + "   Selected " + selected + "   Run " + completed + "/" + runOperations.Count + "   Pending excluded " + pending, EditorStyles.miniLabel);
+            if (settings.sharedFailurePaused) GUILayout.Label("PAUSED · shared demo failure · Resume in footer", EditorStyles.boldLabel); GUI.EndGroup();
             float tableHeight = Mathf.Max(0, position.height - top - head - foot);
             GUILayout.BeginArea(new Rect(0, top + head, position.width, tableHeight)); DrawTable(eligible, tableHeight); GUILayout.EndArea();
             GUI.BeginGroup(new Rect(0, position.height - foot, position.width, foot), EditorStyles.toolbar); GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Select all ▾", EditorStyles.toolbarButton, GUILayout.Width(105))) SelectionMenu();
-            if (GUILayout.Button("Reset recommendations", EditorStyles.toolbarButton, GUILayout.Width(150))) ResetSelections();
-            if (GUILayout.Button("Demo failure ▾", EditorStyles.toolbarButton, GUILayout.Width(110))) FailureMenu();
-            if (GUILayout.Button("Obsolete uploads", EditorStyles.toolbarButton, GUILayout.Width(125))) { settings.showObsolete = !settings.showObsolete; Save("Toggle obsolete uploads"); }
-            if (GUILayout.Button(followActiveRows ? "Following active rows" : "Follow active rows", EditorStyles.toolbarButton, GUILayout.Width(145))) followActiveRows = true;
+            if (GUILayout.Button("Targets ▾", EditorStyles.toolbarButton, GUILayout.Width(78))) SelectionMenu();
+            if (GUILayout.Button("Reset", EditorStyles.toolbarButton, GUILayout.Width(58))) ResetSelections();
+            if (GUILayout.Button("Failure ▾", EditorStyles.toolbarButton, GUILayout.Width(78))) FailureMenu();
+            if (GUILayout.Button("Obsolete", EditorStyles.toolbarButton, GUILayout.Width(82))) { settings.showObsolete = !settings.showObsolete; Save("Toggle obsolete uploads"); }
+            if (GUILayout.Button(followActiveRows ? "Following" : "Follow rows", EditorStyles.toolbarButton, GUILayout.Width(92))) followActiveRows = true;
             GUILayout.FlexibleSpace();
-            if (DemoPipeline.HasWork(settings)) { if (GUILayout.Button("Cancel simulation", GUILayout.Width(140))) { DemoPipeline.Cancel(settings); Save("Cancel simulation"); } }
+            if (settings.sharedFailurePaused && GUILayout.Button("Resume demo", GUILayout.Width(112))) { DemoPipeline.ResumeAfterSharedFailure(settings); Save("Resume shared demo run"); }
+            if (DemoPipeline.HasWork(settings)) { if (GUILayout.Button("Cancel", GUILayout.Width(78))) { DemoPipeline.Cancel(settings); Save("Cancel simulation"); } }
             else using (new EditorGUI.DisabledScope(selected == 0))
-                if (GUILayout.Button("Run / retry unfinished · DEMO", GUILayout.Width(205))) StartSimulation();
+                if (GUILayout.Button("Run demo", GUILayout.Width(Mathf.Min(150, position.width * .24f)))) StartSimulation();
             GUILayout.EndHorizontal(); GUI.EndGroup();
             if (settings.showObsolete) DrawObsolete();
         }
@@ -246,7 +267,10 @@ namespace UdonWorks.AvatarPresetUploader
         {
             float width = position.width; bool errors = !string.IsNullOrEmpty(settings.errorCombinationId);
             float listWidth = errors ? width * .62f : width; float totalHeight = 34 + eligible.Count * 42;
-            if (Event.current.type == EventType.ScrollWheel && Event.current.mousePosition.x < listWidth && Event.current.mousePosition.y < height) followActiveRows = false;
+            var pointer = Event.current.mousePosition;
+            bool pointerInsideList = pointer.x >= 0 && pointer.x < listWidth && pointer.y >= 0 && pointer.y < height;
+            if (pointerInsideList && Event.current.type == EventType.ScrollWheel) followActiveRows = false;
+            if (pointerInsideList && pointer.x >= listWidth - 18 && (Event.current.type == EventType.MouseDown || Event.current.type == EventType.MouseDrag)) followActiveRows = false;
             if (followActiveRows)
             {
                 int active = eligible.FindIndex(c => settings.platforms.Any(p => p.combinationId == c.id && (p.build == OperationStatus.Queued || p.build == OperationStatus.Building || p.upload == OperationStatus.Queued || p.upload == OperationStatus.Uploading || p.upload == OperationStatus.Verifying)));
@@ -293,58 +317,88 @@ namespace UdonWorks.AvatarPresetUploader
             if (row != nrow) SetRow(c, nrow);
             for (int p = 0; p < Platforms.Length; p++)
             {
-                float step = width * .1833333f, x = width * .45f + p * step; var state = settings.FindPlatform(c.id, Platforms[p]); bool latest = state.upload == OperationStatus.Uploaded;
+                float step = width * .1833333f, x = width * .45f + p * step; var state = settings.FindPlatform(c.id, Platforms[p]); bool latest = DemoPipeline.Freshness(state) == DemoFreshness.Latest;
                 bool next = GUI.Toggle(new Rect(x, y + 1, step, 19), state.selected, "Select"); if (next != state.selected) SelectOne(state, next, latest);
-                string status = state.upload == OperationStatus.Uploaded ? "Uploaded DEMO" : state.upload == OperationStatus.Verifying ? "Verifying DEMO" : state.upload == OperationStatus.UploadFailed ? "Upload failed DEMO" : state.build == OperationStatus.BuildFailed ? "Build failed DEMO" : state.upload == OperationStatus.Uploading ? "Uploading DEMO" : state.build == OperationStatus.Building ? "Building DEMO" : state.build == OperationStatus.Canceled || state.upload == OperationStatus.Canceled ? "Canceled DEMO" : state.build == OperationStatus.Queued || state.upload == OperationStatus.Queued ? "Queued DEMO" : state.build == OperationStatus.Built ? "Built DEMO" : "Not uploaded · DEMO";
+                string status = OperationLabel(state) + " / " + DemoPipeline.Freshness(state) + " · DEMO";
                 if (GUI.Button(new Rect(x, y + 21, Mathf.Max(56, step - 3), 17), status, EditorStyles.miniButton) && (state.build == OperationStatus.BuildFailed || state.upload == OperationStatus.UploadFailed)) { settings.errorCombinationId = c.id; settings.errorPlatform = Platforms[p]; }
                 if (state.build == OperationStatus.Building || state.upload == OperationStatus.Uploading) EditorGUI.ProgressBar(new Rect(x + step - 21, y + 4, 19, 12), state.progress, "");
             }
         }
+        static string OperationLabel(PlatformRecord state)
+        {
+            if (state.upload == OperationStatus.Verifying) return "Verifying";
+            if (state.upload == OperationStatus.UploadFailed) return "Upload failed";
+            if (state.build == OperationStatus.BuildFailed) return "Build failed";
+            if (state.upload == OperationStatus.Uploaded) return "Uploaded";
+            if (state.upload == OperationStatus.Uploading) return "Uploading";
+            if (state.build == OperationStatus.Building) return "Building";
+            if (state.build == OperationStatus.Canceled || state.upload == OperationStatus.Canceled) return "Canceled";
+            if (state.build == OperationStatus.Queued || state.upload == OperationStatus.Queued) return "Queued";
+            if (state.build == OperationStatus.Built) return "Built";
+            return "Not started";
+        }
         void SelectOne(PlatformRecord s, bool value, bool latest)
         {
             if (!value) { s.selected = false; Save("Deselect platform"); return; }
-            if (latest) { int choice = EditorUtility.DisplayDialogComplex("Latest target warning · DEMO", "Already marked uploaded. This prototype cannot verify the remote version.", "Select all", "Cancel", "Select non-latest only"); if (choice != 0) return; }
-            s.selected = true; Save("Select platform");
+            if (latest) { int choice = EditorUtility.DisplayDialogComplex("Latest target warning · DEMO (1)", "This target is marked Latest in demo state. This prototype cannot verify a remote version.", "Select all", "Cancel", "Select non-latest only"); if (choice != 0) return; }
+            s.selected = true; s.selectionOverridden = true; Save("Select platform");
         }
         void SetRow(CombinationRecord c, bool value)
         {
-            var latest = Platforms.Where(p => settings.FindPlatform(c.id, p).upload == OperationStatus.Uploaded).ToList(); int choice = 0;
-            if (value && latest.Count > 0) { choice = EditorUtility.DisplayDialogComplex("Latest targets warning · DEMO", "Row includes uploaded platforms. Choose once for this bulk action.", "Select all", "Cancel", "Non-latest only"); if (choice == 1) return; }
-            foreach (var p in Platforms) { var s = settings.FindPlatform(c.id, p); s.selected = value && (choice == 0 || s.upload != OperationStatus.Uploaded); } Save("Select row");
+            var states = Platforms.Select(p => settings.FindPlatform(c.id, p)).ToList(); int choice = value ? WarnForLatest(states) : 0;
+            if (choice == 1) return;
+            DemoPipeline.SetSelections(states, value, choice == 2); Save("Select row");
         }
         void SetColumn(UploadPlatform platform, bool value)
         {
             var rows = settings.platforms.Where(s => s.platform == platform && IsEligible(s.combinationId)).ToList();
-            int choice = 0; if (value && rows.Any(s => s.upload == OperationStatus.Uploaded)) { choice = EditorUtility.DisplayDialogComplex("Latest targets warning · DEMO", "Column includes uploaded platforms. Choose once.", "Select all", "Cancel", "Non-latest only"); if (choice == 1) return; }
-            foreach (var s in rows) s.selected = value && (choice == 0 || s.upload != OperationStatus.Uploaded); Save("Select column");
+            int choice = value ? WarnForLatest(rows) : 0;
+            if (choice == 1) return;
+            DemoPipeline.SetSelections(rows, value, choice == 2); Save("Select column");
         }
         void SelectionMenu()
         {
-            var m = new GenericMenu(); m.AddItem(new GUIContent("Whole table / Select all"), false, () => SetAll(true, true)); m.AddItem(new GUIContent("Whole table / Non-latest only"), false, () => SetAll(true, false)); m.AddItem(new GUIContent("Whole table / Clear"), false, () => SetAll(false, false)); m.ShowAsContext();
+            var m = new GenericMenu(); m.AddItem(new GUIContent("Whole table / Select all"), false, () => SetAll(true, true)); m.AddItem(new GUIContent("Whole table / Non-latest only"), false, SelectNonLatest); m.AddItem(new GUIContent("Whole table / Clear"), false, () => SetAll(false, false)); m.ShowAsContext();
+        }
+        void SelectNonLatest()
+        {
+            var states = settings.platforms.Where(s => IsEligible(s.combinationId));
+            DemoPipeline.SetSelections(states, true, true); Save("Select non-latest targets");
         }
         void SetAll(bool value, bool warn)
         {
-            var rows = settings.platforms.Where(s => IsEligible(s.combinationId)).ToList(); int choice = 0;
-            if (value && warn && rows.Any(s => s.upload == OperationStatus.Uploaded)) { choice = EditorUtility.DisplayDialogComplex("Latest targets warning · DEMO", "Table selection includes uploaded targets.", "Select all", "Cancel", "Non-latest only"); if (choice == 1) return; }
-            foreach (var s in rows) s.selected = value && (choice == 0 || s.upload != OperationStatus.Uploaded); Save("Select table targets");
+            var rows = settings.platforms.Where(s => IsEligible(s.combinationId)).ToList(); int choice = value && warn ? WarnForLatest(rows) : 0;
+            if (choice == 1) return;
+            DemoPipeline.SetSelections(rows, value, choice == 2); Save("Select table targets");
         }
-        void ResetSelections() { foreach (var s in settings.platforms) s.selected = s.upload != OperationStatus.Uploaded || s.build == OperationStatus.BuildFailed || s.upload == OperationStatus.UploadFailed; Save("Reset recommendations"); }
+        int WarnForLatest(IEnumerable<PlatformRecord> states)
+        {
+            int count = DemoPipeline.CountNewLatestSelections(states);
+            if (count == 0) return 0;
+            return EditorUtility.DisplayDialogComplex("Latest targets warning · DEMO (" + count + ")", count + " newly selected target(s) are marked Latest in demo state. This is not a remote version check.", "Select all", "Cancel", "Non-latest only");
+        }
+        void ResetSelections() { foreach (var s in settings.platforms) { s.selected = DemoPipeline.Freshness(s) != DemoFreshness.Latest || s.build == OperationStatus.BuildFailed || s.upload == OperationStatus.UploadFailed; s.selectionOverridden = false; } Save("Reset recommendations"); }
         void FailureMenu()
         {
             var menu = new GenericMenu();
-            menu.AddItem(new GUIContent("Inject next build failure"), false, () => { settings.failNextBuild = true; settings.failNextUpload = false; Save("Arm demo build failure"); });
-            menu.AddItem(new GUIContent("Inject next upload failure"), false, () => { settings.failNextUpload = true; settings.failNextBuild = false; Save("Arm demo upload failure"); });
-            menu.AddItem(new GUIContent("Clear failure injection"), false, () => { settings.failNextBuild = settings.failNextUpload = false; Save("Clear demo failure injection"); });
+            menu.AddItem(new GUIContent("Inject next build failure"), false, () => { settings.failNextBuild = true; settings.failNextUpload = settings.failNextSharedFailure = false; Save("Arm demo build failure"); });
+            menu.AddItem(new GUIContent("Inject next upload failure"), false, () => { settings.failNextUpload = true; settings.failNextBuild = settings.failNextSharedFailure = false; Save("Arm demo upload failure"); });
+            menu.AddItem(new GUIContent("Inject next shared pipeline pause"), false, () => { settings.failNextSharedFailure = true; settings.failNextBuild = settings.failNextUpload = false; Save("Arm shared demo failure"); });
+            menu.AddItem(new GUIContent("Clear failure injection"), false, () => { settings.failNextBuild = settings.failNextUpload = settings.failNextSharedFailure = false; Save("Clear demo failure injection"); });
             menu.ShowAsContext();
         }
-        void StartSimulation()
+        void StartSimulation(bool retryOnly = false)
         {
+            if (DemoPipeline.HasWork(settings)) return;
+            settings.runPlatformKeys.Clear();
             var ids = settings.platforms.Where(s => s.selected && IsEligible(s.combinationId)).Select(s => s.combinationId).Distinct().ToList();
             foreach (var id in ids)
             {
                 var c = settings.FindCombination(id); if (c == null) continue;
-                DemoPipeline.Queue(settings, c);
+                DemoPipeline.Queue(settings, c, !retryOnly, retryOnly);
             }
+            foreach (var state in settings.platforms.Where(s => s.selected && IsEligible(s.combinationId) && s.upload != OperationStatus.Uploaded && !string.IsNullOrEmpty(s.attemptId)))
+                if (!settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(state))) settings.runPlatformKeys.Add(DemoPipeline.RunPlatformKey(state));
             var unfinished = settings.platforms.Where(s => s.selected && IsEligible(s.combinationId) && s.upload != OperationStatus.Uploaded).ToList();
             if (settings.failNextBuild)
             {
@@ -352,11 +406,16 @@ namespace UdonWorks.AvatarPresetUploader
                 if (target != null) target.injectBuildFailure = true;
                 settings.failNextBuild = false;
             }
-            else if (settings.failNextUpload)
+            else if (!retryOnly && settings.failNextUpload)
             {
                 var target = unfinished.FirstOrDefault(s => s.build == OperationStatus.Built && s.upload == OperationStatus.Queued) ?? unfinished.FirstOrDefault(s => s.build == OperationStatus.Queued);
                 if (target != null) target.injectUploadFailure = true;
                 settings.failNextUpload = false;
+            }
+            if (!retryOnly && settings.failNextSharedFailure && DemoPipeline.HasWork(settings))
+            {
+                DemoPipeline.PauseForSharedFailure(settings);
+                settings.failNextSharedFailure = false;
             }
             Save("Run simulated pipeline");
         }
@@ -367,12 +426,16 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 GUILayout.Label(settings.DisplayName(settings.FindCombination(s.combinationId)) + " / " + PlatformName(s.platform)); GUILayout.Label("Failed stage: " + (s.build == OperationStatus.BuildFailed ? "Build" : "Upload"));
                 errorScroll = GUILayout.BeginScrollView(errorScroll, GUILayout.Height(75)); GUILayout.Label(s.error, EditorStyles.wordWrappedLabel); GUILayout.EndScrollView();
-                if (GUILayout.Button("Select related source object")) { var c = settings.FindCombination(s.combinationId); var target = c.optionIds.Select(settings.FindOption).Where(o => o != null).SelectMany(o => o.targetIds).Select(AvatarPresetSettings.Resolve).FirstOrDefault(o => o != null); if (target) Selection.activeGameObject = target; }
+                var related = AvatarPresetSettings.Resolve(s.errorTargetId);
+                GUILayout.Label("Related target: " + (related ? related.name : "not identifiable in demo"), EditorStyles.miniLabel);
+                using (new EditorGUI.DisabledScope(!related))
+                    if (GUILayout.Button("Select related source object")) Selection.activeGameObject = related;
                 showRawLog = EditorGUILayout.Foldout(showRawLog, "Raw log", true);
                 if (showRawLog) { errorScroll = GUILayout.BeginScrollView(errorScroll, GUILayout.Height(70)); GUILayout.TextArea(s.rawLog); GUILayout.EndScrollView(); }
                 if (GUILayout.Button("Copy raw log")) EditorGUIUtility.systemCopyBuffer = s.rawLog; if (GUILayout.Button("Show raw log")) EditorUtility.DisplayDialog("Raw demo log", s.rawLog, "Close");
                 GUILayout.Label("Retry keeps confirmed successful upload stages and requeues only unfinished work.", EditorStyles.wordWrappedMiniLabel);
-                if (GUILayout.Button("Retry failed / unfinished")) StartSimulation();
+                using (new EditorGUI.DisabledScope(DemoPipeline.HasWork(settings)))
+                    if (GUILayout.Button("Retry failed / unfinished")) StartSimulation(true);
             }
             if (GUILayout.Button("Previous error")) NavigateError(-1); if (GUILayout.Button("Next error")) NavigateError(1); if (GUILayout.Button("Close")) settings.errorCombinationId = ""; GUI.EndGroup();
         }
@@ -408,18 +471,30 @@ namespace UdonWorks.AvatarPresetUploader
             StageUtility.GoToStage(previewStage, false);
             previewOpen = true;
         }
+        void UpdateOpenPreview(CombinationRecord c)
+        {
+            if (previewOpen && previewStage != null && StageUtility.GetCurrentStage() == previewStage)
+                previewStage.UpdateSelection(c.optionIds, settings.DisplayName(c));
+        }
+        void ReleasePreviewAfterExternalNavigation()
+        {
+            previewOpen = false; previewStage = null; previousStage = null;
+        }
         void ClosePreview()
         {
             if (!previewOpen) return;
             var closingStage = previewStage;
-            if (previousStage != null) StageUtility.GoToStage(previousStage, true); else StageUtility.GoToMainStage();
+            if (closingStage != null && StageUtility.GetCurrentStage() == closingStage)
+            {
+                try { if (previousStage != null && previousStage.stageHandle.IsValid()) StageUtility.GoToStage(previousStage, true); else StageUtility.GoToMainStage(); }
+                catch (Exception exception)
+                {
+                    Debug.LogWarning("Could not restore the prior Unity stage; returning to the main stage. " + exception.Message);
+                    StageUtility.GoToMainStage();
+                }
+            }
             previewOpen = false; previewStage = null; previousStage = null;
             if (closingStage != null) DestroyImmediate(closingStage);
-        }
-        internal static string RelativePath(Transform root, Transform target)
-        {
-            if (root == target) return ""; var parts = new Stack<string>(); var t = target;
-            while (t != null && t != root) { parts.Push(t.name); t = t.parent; } return t == root ? string.Join("/", parts.ToArray()) : "";
         }
         static string PlatformName(UploadPlatform platform) { return platform == UploadPlatform.IOS ? "iOS" : platform.ToString(); }
     }
