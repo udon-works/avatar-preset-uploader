@@ -340,11 +340,17 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(stage.stageHandle.IsValid(), Is.True,
                     "The custom Stage must have a valid handle after navigation.");
                 Assert.That(StageUtility.GetCurrentStage(), Is.SameAs(stage));
+                Assert.That(stage.PreviewScene.IsValid(), Is.True,
+                    "The opened PreviewSceneStage must expose its destination Scene.");
+                Assert.That(EditorSceneManager.IsPreviewScene(stage.PreviewScene), Is.True,
+                    "The stage destination must be a Unity Preview Scene.");
                 Assert.That(stage.PreviewRoot, Is.Null,
                     "Preview content is created only after Unity completes stage navigation.");
                 stage.CreatePreviewContent();
                 Assert.That(stage.PreviewRoot, Is.Not.Null,
                     "Creating preview content after stage navigation must clone the source into the stage.");
+                Assert.That(stage.PreviewRoot.scene, Is.EqualTo(stage.PreviewScene),
+                    "The clone must be moved into the exact Preview Scene controlled by the stage.");
                 Assert.That(StageUtility.GetStageHandle(stage.PreviewRoot), Is.EqualTo(stage.stageHandle),
                     "The clone must belong to the active PreviewSceneStage.");
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene),

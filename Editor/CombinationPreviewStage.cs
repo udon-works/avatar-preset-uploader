@@ -13,6 +13,7 @@ namespace UdonWorks.AvatarPresetUploader
         private GameObject previewRoot;
         private string stageName;
         internal GameObject PreviewRoot { get { return previewRoot; } }
+        internal UnityEngine.SceneManagement.Scene PreviewScene { get { return scene; } }
 
         internal void Initialize(GameObject source, AvatarPresetSettings settings, IEnumerable<string> included, string name)
         {
@@ -38,7 +39,7 @@ namespace UdonWorks.AvatarPresetUploader
             if (source == null || !scene.IsValid()) return;
             if (StageUtility.GetCurrentStage() != this)
                 throw new System.InvalidOperationException("The preview stage must finish opening before its clone is placed.");
-            previewRoot = PreviewCloneUtility.CloneIntoCurrentStage(source);
+            previewRoot = PreviewCloneUtility.CloneIntoPreviewScene(source, scene);
             if (previewRoot == null) return;
             previewRoot.name = source.name + " [isolated preview]";
             ApplySelection();
