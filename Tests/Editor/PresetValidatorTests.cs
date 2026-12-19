@@ -310,6 +310,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [TestCase(true)]
         public void StageUtilityPlacesCloneInPreviewStageAndPreservesSource(bool dirty)
         {
+            var openSceneViews = Resources.FindObjectsOfTypeAll<SceneView>();
+            bool createdSceneView = openSceneViews.Length == 0;
+            var sceneView = createdSceneView ? EditorWindow.GetWindow<SceneView>() : openSceneViews[0];
+            Assert.That(sceneView, Is.Not.Null, "The stage navigation test requires a Scene view.");
+            sceneView.Focus();
             var priorStage = StageUtility.GetCurrentStage();
             var activeBefore = SceneManager.GetActiveScene();
             string sourceSceneAsset = null;
@@ -327,8 +332,13 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 int sourceRootCount = sourceScene.rootCount;
                 Assert.That(sourceWasDirty, Is.EqualTo(dirty));
                 stage = ScriptableObject.CreateInstance<CombinationPreviewStage>();
+                Assert.That(stage == null, Is.False, "Unity must create the custom preview Stage instance.");
                 stage.Initialize(source, settings, new string[0], "Test");
                 StageUtility.GoToStage(stage, false);
+                Assert.That(stage == null, Is.False,
+                    "StageUtility.GoToStage must not invalidate the supplied Stage instance.");
+                Assert.That(stage.stageHandle.IsValid(), Is.True,
+                    "The custom Stage must have a valid handle after navigation.");
                 Assert.That(StageUtility.GetCurrentStage(), Is.SameAs(stage));
                 Assert.That(stage.PreviewRoot, Is.Not.Null,
                     "Opening the preview stage must clone the source into the stage.");
@@ -357,6 +367,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 if (activeBefore.IsValid()) SceneManager.SetActiveScene(activeBefore);
                 if (sourceScene.IsValid()) EditorSceneManager.CloseScene(sourceScene, true);
                 if (!string.IsNullOrEmpty(sourceSceneAsset)) AssetDatabase.DeleteAsset(sourceSceneAsset);
+                if (createdSceneView && sceneView != null) sceneView.Close();
             }
         }
 

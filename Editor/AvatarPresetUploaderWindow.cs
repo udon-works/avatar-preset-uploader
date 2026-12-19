@@ -464,11 +464,43 @@ namespace UdonWorks.AvatarPresetUploader
         {
             if (previewOpen) { ClosePreview(); return; }
             if (!settings.AvatarRoot) { EditorUtility.DisplayDialog("Source required", "Assign a scene object to open the isolated Scene preview.", "OK"); return; }
+            var sceneView = SceneView.lastActiveSceneView ?? EditorWindow.GetWindow<SceneView>();
+            if (sceneView == null)
+            {
+                EditorUtility.DisplayDialog("Scene view unavailable", "Unity could not open a Scene view for the isolated preview.", "OK");
+                return;
+            }
+            sceneView.Focus();
             previousStage = StageUtility.GetCurrentStage();
             previewStage = CreateInstance<CombinationPreviewStage>();
             previewStage.hideFlags = HideFlags.HideAndDontSave;
             previewStage.Initialize(settings.AvatarRoot, settings, c.optionIds, settings.DisplayName(c));
-            StageUtility.GoToStage(previewStage, false);
+            try
+            {
+                StageUtility.GoToStage(previewStage, false);
+                if (StageUtility.GetCurrentStage() != previewStage)
+                    throw new InvalidOperationException("Unity did not enter the isolated preview Stage.");
+            }
+            catch (Exception exception)
+            {
+                if (previewStage != null && StageUtility.GetCurrentStage() == previewStage)
+                {
+                    try
+                    {
+                        if (previousStage != null && previousStage.stageHandle.IsValid()) StageUtility.GoToStage(previousStage, true);
+                        else StageUtility.GoToMainStage();
+                    }
+                    catch (Exception restoreException)
+                    {
+                        Debug.LogWarning("Could not restore the prior Unity stage after preview opening failed. " + restoreException.Message);
+                        StageUtility.GoToMainStage();
+                    }
+                }
+                if (previewStage != null) DestroyImmediate(previewStage);
+                previewStage = null;
+                EditorUtility.DisplayDialog("Preview could not open", "Unity could not enter the isolated Scene preview. " + exception.Message, "OK");
+                return;
+            }
             previewOpen = true;
         }
         void UpdateOpenPreview(CombinationRecord c)
