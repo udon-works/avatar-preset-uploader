@@ -17,6 +17,13 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         FeatureGroup choices;
         PresetOption a, b;
 
+        private static int TemporaryStagingAssetCount()
+        {
+            return AssetDatabase.FindAssets("t:Scene", new[] { "Assets" })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Count(path => path.StartsWith(PreviewCloneUtility.TemporaryStagingAssetPrefix, StringComparison.Ordinal));
+        }
+
         private static Scene OpenTestScene(string assetName, out string sceneAssetPath)
         {
             string baselinePath = AssetDatabase.GUIDToAssetPath(BaselineSceneGuid);
@@ -269,12 +276,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 try
                 {
                     int sceneCountBeforeClone = SceneManager.sceneCount;
+                    int stagingAssetsBeforeClone = TemporaryStagingAssetCount();
                     clone = PreviewCloneUtility.CloneInto(source, previewScene);
                     Assert.That(clone, Is.Not.Null);
                     Assert.That(clone.scene, Is.EqualTo(previewScene));
                     Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                     Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeClone),
                         "Clone staging Scenes must be closed after the clone moves into the Preview Scene.");
+                    Assert.That(TemporaryStagingAssetCount(), Is.EqualTo(stagingAssetsBeforeClone),
+                        "The copied staging Scene asset must be deleted after cloning.");
                     Assert.That(PreviewCloneUtility.MapBySiblingIndices(source.transform, clone.transform, duplicateB.transform).gameObject.activeSelf, Is.False);
                     Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
                     Assert.That(source.activeSelf, Is.True);
@@ -313,12 +323,18 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 StageUtility.GoToStage(stage, false);
                 Assert.That(StageUtility.GetCurrentStage(), Is.SameAs(stage));
                 stage.UpdateSelection(new[] { a.id }, "Changed selection");
-                StageUtility.GoToStage(priorStage, true);
-                Assert.That(StageUtility.GetCurrentStage(), Is.SameAs(priorStage));
+                if (priorStage != null) StageUtility.GoToStage(priorStage, true);
+                else StageUtility.GoToMainStage();
+                Assert.That(ReferenceEquals(StageUtility.GetCurrentStage(), priorStage), Is.True,
+                    "Preview close must restore the exact stage captured before opening, including MainStage.");
             }
             finally
             {
-                if (StageUtility.GetCurrentStage() == stage && priorStage != null) StageUtility.GoToStage(priorStage, true);
+                if (StageUtility.GetCurrentStage() == stage)
+                {
+                    if (priorStage != null) StageUtility.GoToStage(priorStage, true);
+                    else StageUtility.GoToMainStage();
+                }
                 if (stage != null) Object.DestroyImmediate(stage);
                 if (source != null) Object.DestroyImmediate(source);
                 if (activeBefore.IsValid()) SceneManager.SetActiveScene(activeBefore);
@@ -479,6 +495,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
                 string label;
                 int sceneCountBeforeThumbnail = SceneManager.sceneCount;
+                int stagingAssetsBeforeThumbnail = TemporaryStagingAssetCount();
                 cache.Get("thumbnail-source", source, settings, combination, out label);
 
                 Assert.That(label.StartsWith("Rendered preview", StringComparison.Ordinal), Is.True,
@@ -486,6 +503,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                 Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeThumbnail),
                     "Clone and camera staging Scenes must be closed after thumbnail rendering.");
+                Assert.That(TemporaryStagingAssetCount(), Is.EqualTo(stagingAssetsBeforeThumbnail),
+                    "Copied staging Scene assets must be deleted after thumbnail rendering.");
                 Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
                 Assert.That(sourceScene.isDirty, Is.EqualTo(wasDirty));
                 Assert.That(source != null, Is.True);
