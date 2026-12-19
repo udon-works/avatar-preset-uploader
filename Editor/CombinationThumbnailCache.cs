@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace UdonWorks.AvatarPresetUploader
 {
@@ -67,7 +66,6 @@ namespace UdonWorks.AvatarPresetUploader
 
         private static Texture2D Render(GameObject source, AvatarPresetSettings settings, CombinationRecord combination)
         {
-            Scene previousActive = SceneManager.GetActiveScene();
             PreviewRenderUtility previewUtility = null;
             GameObject clone = null;
             RenderTexture target = null; Texture2D result = null; RenderTexture previousTarget = RenderTexture.active;
@@ -108,11 +106,7 @@ namespace UdonWorks.AvatarPresetUploader
                 }
                 finally
                 {
-                    try
-                    {
-                        if (target != null) { target.Release(); UnityEngine.Object.DestroyImmediate(target); }
-                    }
-                    finally { if (SceneManager.GetActiveScene() != previousActive && previousActive.IsValid()) SceneManager.SetActiveScene(previousActive); }
+                    if (target != null) { target.Release(); UnityEngine.Object.DestroyImmediate(target); }
                 }
             }
         }

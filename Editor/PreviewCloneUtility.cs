@@ -37,15 +37,14 @@ namespace UdonWorks.AvatarPresetUploader
         private static GameObject CloneIntoIsolatedStaging(GameObject source, Action<GameObject> place,
             Func<GameObject, bool> destinationCheck, Scene expectedScene)
         {
-            var previousActive = SceneManager.GetActiveScene();
             Scene staging = default(Scene);
             GameObject clone = null;
             try
             {
-                staging = CreateStagingScene(previousActive);
-                // Preview Scenes cannot be made active. Instantiate in a disposable regular
-                // Scene so the user's source Scene never receives the transient clone.
-                clone = UnityEngine.Object.Instantiate(source);
+                staging = CreateStagingScene();
+                // Instantiate directly into the disposable regular Scene. Never change the
+                // active Scene: doing so while a PreviewSceneStage is open invalidates its scene.
+                clone = (GameObject)UnityEngine.Object.Instantiate(source, staging);
                 if (clone == null)
                     throw new InvalidOperationException("Unity did not create a preview clone.");
                 if (clone.scene != staging)
@@ -74,11 +73,11 @@ namespace UdonWorks.AvatarPresetUploader
             }
             finally
             {
-                CloseStagingScene(staging, previousActive);
+                CloseStagingScene(staging);
             }
         }
 
-        internal static Scene CreateStagingScene(Scene previousActive)
+        internal static Scene CreateStagingScene()
         {
             Scene staging = default(Scene);
             string stagingAssetPath = TemporaryStagingAssetPrefix + Guid.NewGuid().ToString("N") + ".unity";
@@ -90,45 +89,36 @@ namespace UdonWorks.AvatarPresetUploader
                 if (string.IsNullOrEmpty(templatePath) || !AssetDatabase.CopyAsset(templatePath, stagingAssetPath))
                     throw new InvalidOperationException("Could not prepare the temporary preview staging Scene asset.");
                 staging = EditorSceneManager.OpenScene(stagingAssetPath, OpenSceneMode.Additive);
-                if (!staging.IsValid() || !SceneManager.SetActiveScene(staging))
-                    throw new InvalidOperationException("Could not activate the temporary preview staging Scene.");
+                if (!staging.IsValid())
+                    throw new InvalidOperationException("Could not open the temporary preview staging Scene.");
                 return staging;
             }
             catch
             {
                 if (!staging.IsValid()) staging = SceneManager.GetSceneByPath(stagingAssetPath);
-                if (staging.IsValid()) CloseStagingScene(staging, previousActive);
+                if (staging.IsValid()) CloseStagingScene(staging);
                 else DeleteStagingAsset(stagingAssetPath);
                 throw;
             }
         }
 
-        internal static void CloseStagingScene(Scene staging, Scene previousActive)
+        internal static void CloseStagingScene(Scene staging)
         {
             if (!staging.IsValid()) return;
             string stagingAssetPath = staging.path;
+            bool closed = false;
             try
             {
-                if (previousActive.IsValid() && SceneManager.GetActiveScene() != previousActive &&
-                    !SceneManager.SetActiveScene(previousActive))
-                    Debug.LogError("Could not restore the previously active Scene after preview staging.");
+                closed = !staging.IsValid() || EditorSceneManager.CloseScene(staging, true);
+                if (!closed) Debug.LogError("Could not close the temporary preview staging Scene.");
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
             }
             finally
             {
-                bool closed = false;
-                try
-                {
-                    closed = !staging.IsValid() || EditorSceneManager.CloseScene(staging, true);
-                    if (!closed) Debug.LogError("Could not close the temporary preview staging Scene.");
-                }
-                catch (Exception exception)
-                {
-                    Debug.LogException(exception);
-                }
-                finally
-                {
-                    if (closed) DeleteStagingAsset(stagingAssetPath);
-                }
+                if (closed) DeleteStagingAsset(stagingAssetPath);
             }
         }
 

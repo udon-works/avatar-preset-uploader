@@ -346,15 +346,23 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                     "The stage destination must be a Unity Preview Scene.");
                 Assert.That(stage.PreviewRoot, Is.Null,
                     "Preview content is created only after Unity completes stage navigation.");
+                int sceneCountBeforeClone = SceneManager.sceneCount;
+                int stagingAssetsBeforeClone = TemporaryStagingAssetCount();
                 stage.CreatePreviewContent();
                 Assert.That(stage.PreviewRoot, Is.Not.Null,
                     "Creating preview content after stage navigation must clone the source into the stage.");
                 Assert.That(stage.PreviewRoot.scene, Is.EqualTo(stage.PreviewScene),
                     "The clone must be moved into the exact Preview Scene controlled by the stage.");
+                Assert.That(stage.PreviewScene.IsValid(), Is.True,
+                    "Opening and closing the staging Scene must not invalidate the active preview Scene.");
                 Assert.That(StageUtility.GetStageHandle(stage.PreviewRoot), Is.EqualTo(stage.stageHandle),
                     "The clone must belong to the active PreviewSceneStage.");
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene),
-                    "Preview-stage cloning must restore the source as the active Scene.");
+                    "Preview-stage cloning must leave the source as the active Scene.");
+                Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeClone),
+                    "The temporary staging Scene must be closed after cloning.");
+                Assert.That(TemporaryStagingAssetCount(), Is.EqualTo(stagingAssetsBeforeClone),
+                    "The temporary staging Scene asset must be removed after cloning.");
                 Assert.That(sourceScene.rootCount, Is.EqualTo(sourceRootCount));
                 Assert.That(sourceScene.isDirty, Is.EqualTo(sourceWasDirty));
                 stage.UpdateSelection(new[] { a.id }, "Changed selection");
