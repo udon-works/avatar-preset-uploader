@@ -12,6 +12,7 @@ namespace UdonWorks.AvatarPresetUploader
         private HashSet<string> includedOptionIds;
         private GameObject previewRoot;
         private string stageName;
+        internal GameObject PreviewRoot { get { return previewRoot; } }
 
         internal void Initialize(GameObject source, AvatarPresetSettings settings, IEnumerable<string> included, string name)
         {
@@ -30,7 +31,7 @@ namespace UdonWorks.AvatarPresetUploader
         {
             if (!base.OnOpenStage()) return false;
             if (source == null || !scene.IsValid()) return true;
-            previewRoot = PreviewCloneUtility.CloneInto(source, scene);
+            previewRoot = PreviewCloneUtility.CloneIntoCurrentStage(source);
             if (previewRoot == null) return true;
             previewRoot.name = source.name + " [isolated preview]";
             ApplySelection();

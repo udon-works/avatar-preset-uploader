@@ -12,9 +12,26 @@ namespace UdonWorks.AvatarPresetUploader
         internal const string TemporaryStagingAssetPrefix = "Assets/__APU_PreviewStaging_";
         private const string StagingSceneTemplateGuid = "57b8e32424d84319a9340da0e8c0a48a";
 
-        internal static GameObject CloneInto(GameObject source, Scene destination)
+        internal static GameObject CloneIntoCurrentStage(GameObject source)
         {
-            if (source == null || !destination.IsValid()) return null;
+            if (source == null) return null;
+            var currentStage = StageUtility.GetCurrentStageHandle();
+            if (!currentStage.IsValid() || currentStage.Equals(StageUtility.GetMainStageHandle()))
+                throw new InvalidOperationException("An isolated preview Stage must be active before placing its clone.");
+            return CloneIntoIsolatedStaging(source, StageUtility.PlaceGameObjectInCurrentStage,
+                clone => StageUtility.GetStageHandle(clone) == currentStage);
+        }
+
+        internal static GameObject CloneIntoPreviewUtility(GameObject source, PreviewRenderUtility previewUtility)
+        {
+            if (source == null || previewUtility == null) return null;
+            return CloneIntoIsolatedStaging(source, previewUtility.AddSingleGO,
+                clone => clone.scene.IsValid() && EditorSceneManager.IsPreviewScene(clone.scene));
+        }
+
+        private static GameObject CloneIntoIsolatedStaging(GameObject source, Action<GameObject> place,
+            Func<GameObject, bool> destinationCheck)
+        {
             var previousActive = SceneManager.GetActiveScene();
             Scene staging = default(Scene);
             GameObject clone = null;
@@ -28,12 +45,9 @@ namespace UdonWorks.AvatarPresetUploader
                     throw new InvalidOperationException("Unity did not create a preview clone.");
                 if (clone.scene != staging)
                     throw new InvalidOperationException("Unity did not instantiate the preview clone into its staging Scene.");
-                if (clone.scene != destination)
-                    // Unity's own PreviewRenderUtility uses SceneManager for Preview Scene moves.
-                    // The EditorSceneManager wrapper rejects Preview Scene destinations in 2022.3.
-                    SceneManager.MoveGameObjectToScene(clone, destination);
-                if (clone.scene != destination)
-                    throw new InvalidOperationException("Unity did not move the preview clone into its destination Scene.");
+                place(clone);
+                if (!destinationCheck(clone))
+                    throw new InvalidOperationException("Unity did not place the preview clone into its isolated destination.");
                 clone.hideFlags = HideFlags.DontSave;
                 foreach (var behaviour in clone.GetComponentsInChildren<Behaviour>(true))
                     if (!(behaviour is Light)) behaviour.enabled = false;

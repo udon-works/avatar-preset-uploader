@@ -250,7 +250,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void PreviewCloneUsesOnlyDestinationSceneAndPreservesSource(bool dirty)
+        public void PreviewUtilityCloneStaysIsolatedAndPreservesCleanOrDirtySource(bool dirty)
         {
             var activeBefore = SceneManager.GetActiveScene();
             string sourceSceneAsset = null;
@@ -272,14 +272,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 bool wasDirty = sourceScene.isDirty; int rootCount = sourceScene.rootCount;
                 Assert.That(wasDirty, Is.EqualTo(dirty), "The test setup must produce the requested source Scene dirty state.");
 
-                var previewScene = EditorSceneManager.NewPreviewScene();
+                var previewUtility = new PreviewRenderUtility();
                 try
                 {
                     int sceneCountBeforeClone = SceneManager.sceneCount;
                     int stagingAssetsBeforeClone = TemporaryStagingAssetCount();
-                    clone = PreviewCloneUtility.CloneInto(source, previewScene);
+                    clone = PreviewCloneUtility.CloneIntoPreviewUtility(source, previewUtility);
                     Assert.That(clone, Is.Not.Null);
-                    Assert.That(clone.scene, Is.EqualTo(previewScene));
+                    Assert.That(clone.scene.IsValid(), Is.True);
+                    Assert.That(EditorSceneManager.IsPreviewScene(clone.scene), Is.True,
+                        "The clone must be in PreviewRenderUtility's isolated Preview Scene.");
                     Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                     Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeClone),
                         "Clone staging Scenes must be closed after the clone moves into the Preview Scene.");
@@ -293,8 +295,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 }
                 finally
                 {
-                    if (clone != null) Object.DestroyImmediate(clone);
-                    EditorSceneManager.ClosePreviewScene(previewScene);
+                    previewUtility.Cleanup();
                 }
             }
             finally
@@ -305,8 +306,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             }
         }
 
-        [Test]
-        public void NativePreviewStageRestoresThePriorStageAndAcceptsSelectionUpdates()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void StageUtilityPlacesCloneInPreviewStageAndPreservesSource(bool dirty)
         {
             var priorStage = StageUtility.GetCurrentStage();
             var activeBefore = SceneManager.GetActiveScene();
@@ -318,10 +320,24 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             {
                 Assert.That(SceneManager.SetActiveScene(sourceScene), Is.True);
                 source = new GameObject("Preview stage test source");
+                if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene);
+                else Assert.That(EditorSceneManager.SaveScene(sourceScene, sourceSceneAsset), Is.True,
+                    "Could not establish a clean source Scene for the preview-stage test.");
+                bool sourceWasDirty = sourceScene.isDirty;
+                int sourceRootCount = sourceScene.rootCount;
+                Assert.That(sourceWasDirty, Is.EqualTo(dirty));
                 stage = ScriptableObject.CreateInstance<CombinationPreviewStage>();
                 stage.Initialize(source, settings, new string[0], "Test");
                 StageUtility.GoToStage(stage, false);
                 Assert.That(StageUtility.GetCurrentStage(), Is.SameAs(stage));
+                Assert.That(stage.PreviewRoot, Is.Not.Null,
+                    "Opening the preview stage must clone the source into the stage.");
+                Assert.That(StageUtility.GetStageHandle(stage.PreviewRoot), Is.EqualTo(stage.stageHandle),
+                    "The clone must belong to the active PreviewSceneStage.");
+                Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene),
+                    "Preview-stage cloning must restore the source as the active Scene.");
+                Assert.That(sourceScene.rootCount, Is.EqualTo(sourceRootCount));
+                Assert.That(sourceScene.isDirty, Is.EqualTo(sourceWasDirty));
                 stage.UpdateSelection(new[] { a.id }, "Changed selection");
                 if (priorStage != null) StageUtility.GoToStage(priorStage, true);
                 else StageUtility.GoToMainStage();
