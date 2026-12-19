@@ -1,0 +1,14 @@
+{
+  "name": "io.github.udon-works.avatar-preset-uploader",
+  "displayName": "Avatar Preset Uploader",
+  "version": "0.1.0",
+  "unity": "2022.3",
+  "description": "Configure avatar presets and preview a simulated multi-preset upload workflow.",
+  "author": {
+    "name": "Udon Works",
+    "url": "https://github.com/udon-works"
+  },
+  "license": "MIT",
+  "type": "tool",
+  "vpmDependencies": {}
+}
