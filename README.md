@@ -35,3 +35,7 @@ If a later milestone adds non-destructive avatar transformations, evaluate NDMF'
 - [NDMF](https://github.com/bdunderscore/ndmf)
 - [Modular Avatar documentation](https://modular-avatar.nadena.dev/docs)
 - [Unity 2022.3 EditorWindow reference](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/EditorWindow.html)
+
+## Agreed target design
+
+The current prototype differs from the next milestone. See [product specification](docs/specification.md) and [technical design](docs/technical-design.md).
