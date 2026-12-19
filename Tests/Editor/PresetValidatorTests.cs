@@ -268,10 +268,13 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 var previewScene = EditorSceneManager.NewPreviewScene();
                 try
                 {
+                    int sceneCountBeforeClone = SceneManager.sceneCount;
                     clone = PreviewCloneUtility.CloneInto(source, previewScene);
                     Assert.That(clone, Is.Not.Null);
                     Assert.That(clone.scene, Is.EqualTo(previewScene));
                     Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
+                    Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeClone),
+                        "Clone staging Scenes must be closed after the clone moves into the Preview Scene.");
                     Assert.That(PreviewCloneUtility.MapBySiblingIndices(source.transform, clone.transform, duplicateB.transform).gameObject.activeSelf, Is.False);
                     Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
                     Assert.That(source.activeSelf, Is.True);
@@ -475,11 +478,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 var combination = new CombinationRecord { id = "thumbnail-source", optionIds = new List<string>() };
 
                 string label;
+                int sceneCountBeforeThumbnail = SceneManager.sceneCount;
                 cache.Get("thumbnail-source", source, settings, combination, out label);
 
                 Assert.That(label.StartsWith("Rendered preview", StringComparison.Ordinal), Is.True,
                     "The fixture cube must exercise the isolated camera render path, not the fallback placeholder.");
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
+                Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeThumbnail),
+                    "Clone and camera staging Scenes must be closed after thumbnail rendering.");
                 Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
                 Assert.That(sourceScene.isDirty, Is.EqualTo(wasDirty));
                 Assert.That(source != null, Is.True);

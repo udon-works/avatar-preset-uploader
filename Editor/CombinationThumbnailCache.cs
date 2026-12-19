@@ -67,7 +67,8 @@ namespace UdonWorks.AvatarPresetUploader
 
         private static Texture2D Render(GameObject source, AvatarPresetSettings settings, CombinationRecord combination)
         {
-            Scene preview = default(Scene); GameObject clone = null, cameraObject = null;
+            Scene preview = default(Scene); Scene staging = default(Scene);
+            Scene previousActive = SceneManager.GetActiveScene(); GameObject clone = null, cameraObject = null;
             RenderTexture target = null; Texture2D result = null; RenderTexture previousTarget = RenderTexture.active;
             try
             {
@@ -78,9 +79,10 @@ namespace UdonWorks.AvatarPresetUploader
                 Bounds bounds;
                 if (!TryGetBounds(clone, out bounds)) return null;
 
-                // Preview Scenes cannot be activated. Create the camera in the regular
-                // active Scene, then move its root into the isolated Preview Scene.
+                // Keep the temporary camera out of the user's active/source Scene.
+                staging = PreviewCloneUtility.CreateStagingScene(previousActive);
                 cameraObject = new GameObject("Thumbnail camera (DEMO)") { hideFlags = HideFlags.HideAndDontSave };
+                if (cameraObject.scene != staging) return null;
                 EditorSceneManager.MoveGameObjectToScene(cameraObject, preview);
                 if (cameraObject.scene != preview) return null;
                 var camera = cameraObject.AddComponent<Camera>();
@@ -105,10 +107,29 @@ namespace UdonWorks.AvatarPresetUploader
             finally
             {
                 RenderTexture.active = previousTarget;
-                if (cameraObject != null) UnityEngine.Object.DestroyImmediate(cameraObject);
-                if (clone != null) UnityEngine.Object.DestroyImmediate(clone);
-                if (target != null) { target.Release(); UnityEngine.Object.DestroyImmediate(target); }
-                if (preview.IsValid()) EditorSceneManager.ClosePreviewScene(preview);
+                try
+                {
+                    if (cameraObject != null) UnityEngine.Object.DestroyImmediate(cameraObject);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (clone != null) UnityEngine.Object.DestroyImmediate(clone);
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            if (target != null) { target.Release(); UnityEngine.Object.DestroyImmediate(target); }
+                        }
+                        finally
+                        {
+                            try { PreviewCloneUtility.CloseStagingScene(staging, previousActive); }
+                            finally { if (preview.IsValid()) EditorSceneManager.ClosePreviewScene(preview); }
+                        }
+                    }
+                }
             }
         }
 
