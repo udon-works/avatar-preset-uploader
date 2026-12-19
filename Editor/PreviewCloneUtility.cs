@@ -47,7 +47,13 @@ namespace UdonWorks.AvatarPresetUploader
                     throw new InvalidOperationException("Unity did not instantiate the preview clone into its staging Scene.");
                 place(clone);
                 if (!destinationCheck(clone))
-                    throw new InvalidOperationException("Unity did not place the preview clone into its isolated destination.");
+                {
+                    var cloneStage = StageUtility.GetStageHandle(clone);
+                    var currentStage = StageUtility.GetCurrentStageHandle();
+                    throw new InvalidOperationException("Unity did not place the preview clone into its isolated destination. " +
+                        "Clone scene='" + clone.scene.name + "' (handle " + clone.scene.handle + ", valid " + clone.scene.IsValid() +
+                        "), clone stage='" + cloneStage + "', current stage='" + currentStage + "'.");
+                }
                 clone.hideFlags = HideFlags.DontSave;
                 foreach (var behaviour in clone.GetComponentsInChildren<Behaviour>(true))
                     if (!(behaviour is Light)) behaviour.enabled = false;

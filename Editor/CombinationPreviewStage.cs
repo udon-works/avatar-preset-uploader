@@ -30,14 +30,20 @@ namespace UdonWorks.AvatarPresetUploader
         protected override bool OnOpenStage()
         {
             if (!base.OnOpenStage()) return false;
-            if (source == null || !scene.IsValid()) return true;
+            return true;
+        }
+
+        internal void CreatePreviewContent()
+        {
+            if (source == null || !scene.IsValid()) return;
+            if (StageUtility.GetCurrentStage() != this)
+                throw new System.InvalidOperationException("The preview stage must finish opening before its clone is placed.");
             previewRoot = PreviewCloneUtility.CloneIntoCurrentStage(source);
-            if (previewRoot == null) return true;
+            if (previewRoot == null) return;
             previewRoot.name = source.name + " [isolated preview]";
             ApplySelection();
             var view = SceneView.lastActiveSceneView;
             if (view != null) { view.pivot = previewRoot.transform.position; view.size = 3f; view.Repaint(); }
-            return true;
         }
 
         internal void UpdateSelection(IEnumerable<string> included, string name)

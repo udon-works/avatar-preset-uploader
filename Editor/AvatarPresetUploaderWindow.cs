@@ -480,6 +480,7 @@ namespace UdonWorks.AvatarPresetUploader
                 StageUtility.GoToStage(previewStage, false);
                 if (StageUtility.GetCurrentStage() != previewStage)
                     throw new InvalidOperationException("Unity did not enter the isolated preview Stage.");
+                previewStage.CreatePreviewContent();
             }
             catch (Exception exception)
             {
