@@ -202,7 +202,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             platformRecords[1].selected = false; platformRecords[1].selectionOverridden = true;
             platformRecords[2].upload = OperationStatus.Uploaded; platformRecords[2].freshness = DemoFreshness.Unknown;
             platformRecords[2].selected = false; platformRecords[2].selectionOverridden = false;
-            DemoPipeline.MarkConfigurationChanged(settings);
+            CombinationEngine.MarkConfigurationChanged(settings);
             Assert.That(platformRecords[0].upload, Is.EqualTo(OperationStatus.Uploaded));
             Assert.That(platformRecords[0].freshness, Is.EqualTo(DemoFreshness.Update));
             Assert.That(platformRecords[0].selected, Is.True);
@@ -233,7 +233,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 try
                 {
                     clone = PreviewCloneUtility.CloneInto(source, previewScene);
+                    Assert.That(clone, Is.Not.Null);
                     Assert.That(clone.scene, Is.EqualTo(previewScene));
+                    Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                     Assert.That(PreviewCloneUtility.MapBySiblingIndices(source.transform, clone.transform, duplicateB.transform).gameObject.activeSelf, Is.False);
                     Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
                     Assert.That(source.activeSelf, Is.True);
@@ -405,6 +407,41 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             cache.Dispose();
             Assert.That(cache.Count, Is.Zero);
             Assert.That(resident == null, Is.True);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RenderedThumbnailRestoresActiveSceneAndPreservesCleanAndDirtySource(bool dirty)
+        {
+            var activeBefore = SceneManager.GetActiveScene();
+            var sourceScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            GameObject source = null;
+            var cache = new CombinationThumbnailCache();
+            try
+            {
+                SceneManager.SetActiveScene(sourceScene);
+                source = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                source.name = "Thumbnail source";
+                if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene); else EditorSceneManager.MarkSceneClean(sourceScene);
+                bool wasDirty = sourceScene.isDirty;
+                int rootCount = sourceScene.rootCount;
+                var combination = new CombinationRecord { id = "thumbnail-source", optionIds = new List<string>() };
+
+                string label;
+                cache.Get("thumbnail-source", source, settings, combination, out label);
+
+                Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
+                Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
+                Assert.That(sourceScene.isDirty, Is.EqualTo(wasDirty));
+                Assert.That(source != null, Is.True);
+            }
+            finally
+            {
+                cache.Dispose();
+                if (source != null) Object.DestroyImmediate(source);
+                if (activeBefore.IsValid()) SceneManager.SetActiveScene(activeBefore);
+                if (sourceScene.IsValid()) EditorSceneManager.CloseScene(sourceScene, true);
+            }
         }
 
         [Test]

@@ -106,7 +106,8 @@ namespace UdonWorks.AvatarPresetUploader
             finally
             {
                 RenderTexture.active = previousTarget;
-                if (previousActive.IsValid() && SceneManager.GetActiveScene() != previousActive) SceneManager.SetActiveScene(previousActive);
+                if (previousActive.IsValid() && SceneManager.GetActiveScene() != previousActive && !SceneManager.SetActiveScene(previousActive))
+                    Debug.LogError("Could not restore the previously active Scene after rendering an isolated thumbnail.");
                 if (cameraObject != null) UnityEngine.Object.DestroyImmediate(cameraObject);
                 if (clone != null) UnityEngine.Object.DestroyImmediate(clone);
                 if (target != null) { target.Release(); UnityEngine.Object.DestroyImmediate(target); }
