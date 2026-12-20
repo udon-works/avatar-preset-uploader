@@ -10,78 +10,6 @@ using Object = UnityEngine.Object;
 
 namespace UdonWorks.AvatarPresetUploader.Tests
 {
-    [ExecuteAlways]
-    public sealed class PreviewCloneLifecycleProbe : MonoBehaviour
-    {
-        private static GameObject expectedSource;
-        internal static int callbackCount;
-        internal static int awakeCount;
-        internal static int onEnableCount;
-        internal static int onDisableCount;
-        internal static bool callbacksUsedExpectedScene;
-        internal static bool callbacksPreservedSourceState;
-        internal static Scene lastCallbackScene;
-        private static bool expectedSourceDirty;
-        private static int expectedSourceRootCount;
-        private static Scene expectedDestinationScene;
-        internal static bool sourceWasDirtyDuringCallback;
-        internal static int sourceRootCountDuringCallback;
-
-        internal static void Arm(GameObject source, Scene destination, bool sourceDirty, int sourceRootCount)
-        {
-            expectedSource = source;
-            expectedDestinationScene = destination;
-            expectedSourceDirty = sourceDirty;
-            expectedSourceRootCount = sourceRootCount;
-            callbackCount = awakeCount = onEnableCount = onDisableCount = 0;
-            callbacksUsedExpectedScene = true;
-            callbacksPreservedSourceState = true;
-            lastCallbackScene = default(Scene);
-        }
-
-        internal static void Disarm()
-        {
-            expectedSource = null;
-            expectedDestinationScene = default(Scene);
-            callbackCount = awakeCount = onEnableCount = onDisableCount = 0;
-            callbacksUsedExpectedScene = true;
-            callbacksPreservedSourceState = true;
-            lastCallbackScene = default(Scene);
-        }
-
-        private void Awake()
-        {
-            RecordCallback();
-            if (expectedSource != null && gameObject != expectedSource) awakeCount++;
-        }
-
-        private void OnEnable()
-        {
-            RecordCallback();
-            if (expectedSource != null && gameObject != expectedSource) onEnableCount++;
-        }
-
-        private void OnDisable()
-        {
-            RecordCallback();
-            if (expectedSource != null && gameObject != expectedSource) onDisableCount++;
-        }
-
-        private void RecordCallback()
-        {
-            if (expectedSource == null || gameObject == expectedSource) return;
-            callbackCount++;
-            lastCallbackScene = gameObject.scene;
-            callbacksUsedExpectedScene &= expectedDestinationScene.IsValid()
-                ? gameObject.scene == expectedDestinationScene
-                : UnityEditor.SceneManagement.EditorSceneManager.IsPreviewScene(gameObject.scene);
-            sourceWasDirtyDuringCallback = expectedSource.scene.isDirty;
-            sourceRootCountDuringCallback = expectedSource.scene.rootCount;
-            callbacksPreservedSourceState &= sourceWasDirtyDuringCallback == expectedSourceDirty &&
-                sourceRootCountDuringCallback == expectedSourceRootCount;
-        }
-    }
-
     public sealed class CombinationPrototypeTests
     {
         private const string BaselineSceneGuid = "d6e5c9a7ac4c46c6b8654bfe82efb722";
@@ -360,7 +288,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                     Assert.That(clone, Is.Not.Null);
                     Assert.That(clone.scene, Is.EqualTo(expectedPreviewScene),
                         "The clone must be instantiated directly into PreviewRenderUtility's camera Scene.");
-                    Assert.That(clone.GetComponent<PreviewCloneLifecycleProbe>().enabled, Is.False,
+                    var clonedProbe = clone.GetComponent<PreviewCloneLifecycleProbe>();
+                    Assert.That(clonedProbe, Is.Not.Null,
+                        "Unity must copy the test probe component with the direct preview clone.");
+                    Assert.That(clonedProbe.enabled, Is.False,
                         "The preview helper must suppress cloned behaviours immediately after instantiation.");
                     AssertProbeCallbacksIfObserved();
                     Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
@@ -439,7 +370,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                     "Creating preview content after stage navigation must clone the source into the stage.");
                 Assert.That(stage.PreviewRoot.scene, Is.EqualTo(stage.PreviewScene),
                     "The clone must be instantiated directly into the exact Preview Scene controlled by the stage.");
-                Assert.That(stage.PreviewRoot.GetComponent<PreviewCloneLifecycleProbe>().enabled, Is.False,
+                var clonedProbe = stage.PreviewRoot.GetComponent<PreviewCloneLifecycleProbe>();
+                Assert.That(clonedProbe, Is.Not.Null,
+                    "Unity must copy the test probe component with the direct preview clone.");
+                Assert.That(clonedProbe.enabled, Is.False,
                     "The preview helper must suppress cloned behaviours immediately after instantiation.");
                 AssertProbeCallbacksIfObserved();
                 Assert.That(stage.PreviewScene.IsValid(), Is.True,
