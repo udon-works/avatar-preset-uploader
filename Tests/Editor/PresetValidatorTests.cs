@@ -10,6 +10,39 @@ using Object = UnityEngine.Object;
 
 namespace UdonWorks.AvatarPresetUploader.Tests
 {
+    [ExecuteAlways]
+    public sealed class PreviewCloneLifecycleProbe : MonoBehaviour
+    {
+        private static GameObject expectedSource;
+        internal static bool observed;
+        internal static Scene observedScene;
+        internal static bool sourceWasDirtyDuringCallback;
+        internal static int sourceRootCountDuringCallback;
+
+        internal static void Arm(GameObject source)
+        {
+            expectedSource = source;
+            observed = false;
+            observedScene = default(Scene);
+        }
+
+        internal static void Disarm()
+        {
+            expectedSource = null;
+            observed = false;
+            observedScene = default(Scene);
+        }
+
+        private void OnEnable()
+        {
+            if (expectedSource == null || gameObject == expectedSource) return;
+            observed = true;
+            observedScene = gameObject.scene;
+            sourceWasDirtyDuringCallback = expectedSource.scene.isDirty;
+            sourceRootCountDuringCallback = expectedSource.scene.rootCount;
+        }
+    }
+
     public sealed class CombinationPrototypeTests
     {
         private const string BaselineSceneGuid = "d6e5c9a7ac4c46c6b8654bfe82efb722";
@@ -256,6 +289,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 var duplicateA = new GameObject("Duplicate"); duplicateA.transform.SetParent(source.transform, false);
                 var duplicateB = new GameObject("Duplicate"); duplicateB.transform.SetParent(source.transform, false);
                 duplicateB.SetActive(false);
+                source.AddComponent<PreviewCloneLifecycleProbe>();
                 if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene);
                 else
                 {
@@ -266,14 +300,21 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(wasDirty, Is.EqualTo(dirty), "The test setup must produce the requested source Scene dirty state.");
 
                 var previewUtility = new PreviewRenderUtility();
+                var expectedPreviewScene = previewUtility.camera.scene;
                 try
                 {
                     int sceneCountBeforeClone = SceneManager.sceneCount;
+                    PreviewCloneLifecycleProbe.Arm(source);
                     clone = PreviewCloneUtility.CloneIntoPreviewUtility(source, previewUtility);
                     Assert.That(clone, Is.Not.Null);
-                    Assert.That(clone.scene.IsValid(), Is.True);
-                    Assert.That(EditorSceneManager.IsPreviewScene(clone.scene), Is.True,
-                        "The clone must be in PreviewRenderUtility's isolated Preview Scene.");
+                    Assert.That(clone.scene, Is.EqualTo(expectedPreviewScene),
+                        "The clone must be instantiated directly into PreviewRenderUtility's camera Scene.");
+                    Assert.That(PreviewCloneLifecycleProbe.observed, Is.True,
+                        "The ExecuteAlways probe must observe the clone's activation callback.");
+                    Assert.That(PreviewCloneLifecycleProbe.observedScene, Is.EqualTo(expectedPreviewScene),
+                        "The clone must already be in its final Preview Scene during OnEnable.");
+                    Assert.That(PreviewCloneLifecycleProbe.sourceWasDirtyDuringCallback, Is.EqualTo(wasDirty));
+                    Assert.That(PreviewCloneLifecycleProbe.sourceRootCountDuringCallback, Is.EqualTo(rootCount));
                     Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                     Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeClone),
                         "Preview cloning must not open or close any regular Scene.");
@@ -285,8 +326,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 }
                 finally
                 {
+                    PreviewCloneLifecycleProbe.Disarm();
+                    if (clone != null) Object.DestroyImmediate(clone);
                     previewUtility.Cleanup();
                 }
+                Assert.That(expectedPreviewScene.IsValid(), Is.False,
+                    "PreviewRenderUtility cleanup must close its private Preview Scene.");
+                Assert.That(clone == null, Is.True,
+                    "PreviewRenderUtility cleanup must destroy directly instantiated preview roots.");
             }
             finally
             {
@@ -315,6 +362,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             {
                 Assert.That(SceneManager.SetActiveScene(sourceScene), Is.True);
                 source = new GameObject("Preview stage test source");
+                source.AddComponent<PreviewCloneLifecycleProbe>();
                 if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene);
                 else Assert.That(EditorSceneManager.SaveScene(sourceScene, sourceSceneAsset), Is.True,
                     "Could not establish a clean source Scene for the preview-stage test.");
@@ -337,11 +385,18 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(stage.PreviewRoot, Is.Null,
                     "Preview content is created only after Unity completes stage navigation.");
                 int sceneCountBeforeClone = SceneManager.sceneCount;
+                PreviewCloneLifecycleProbe.Arm(source);
                 stage.CreatePreviewContent();
                 Assert.That(stage.PreviewRoot, Is.Not.Null,
                     "Creating preview content after stage navigation must clone the source into the stage.");
                 Assert.That(stage.PreviewRoot.scene, Is.EqualTo(stage.PreviewScene),
-                    "The clone must be placed in the exact Preview Scene controlled by the stage.");
+                    "The clone must be instantiated directly into the exact Preview Scene controlled by the stage.");
+                Assert.That(PreviewCloneLifecycleProbe.observed, Is.True,
+                    "The ExecuteAlways probe must observe the clone's activation callback.");
+                Assert.That(PreviewCloneLifecycleProbe.observedScene, Is.EqualTo(stage.PreviewScene),
+                    "The clone must already be in the stage Preview Scene during OnEnable.");
+                Assert.That(PreviewCloneLifecycleProbe.sourceWasDirtyDuringCallback, Is.EqualTo(sourceWasDirty));
+                Assert.That(PreviewCloneLifecycleProbe.sourceRootCountDuringCallback, Is.EqualTo(sourceRootCount));
                 Assert.That(stage.PreviewScene.IsValid(), Is.True,
                     "Preview cloning must leave the active preview Scene valid.");
                 Assert.That(StageUtility.GetStageHandle(stage.PreviewRoot), Is.EqualTo(stage.stageHandle),
@@ -358,9 +413,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 var expectedStage = priorStage ?? StageUtility.GetMainStage();
                 Assert.That(StageUtility.GetCurrentStage().stageHandle, Is.EqualTo(expectedStage.stageHandle),
                     "Preview close must restore the captured stage, or MainStage when the runner reported no current stage.");
+                Assert.That(stage.PreviewRoot == null, Is.True,
+                    "Closing the preview Stage must destroy its directly instantiated clone.");
+                Assert.That(stage.PreviewScene.IsValid(), Is.False,
+                    "Closing the preview Stage must dispose its destination Preview Scene.");
             }
             finally
             {
+                PreviewCloneLifecycleProbe.Disarm();
                 if (StageUtility.GetCurrentStage() == stage)
                 {
                     if (priorStage != null) StageUtility.GoToStage(priorStage, true);
@@ -514,6 +574,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 SceneManager.SetActiveScene(sourceScene);
                 source = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 source.name = "Thumbnail source";
+                source.AddComponent<PreviewCloneLifecycleProbe>();
                 if (dirty) EditorSceneManager.MarkSceneDirty(sourceScene);
                 else
                 {
@@ -527,19 +588,30 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
                 string label;
                 int sceneCountBeforeThumbnail = SceneManager.sceneCount;
+                PreviewCloneLifecycleProbe.Arm(source);
                 cache.Get("thumbnail-source", source, settings, combination, out label);
 
                 Assert.That(label.StartsWith("Rendered preview", StringComparison.Ordinal), Is.True,
                     "The fixture cube must exercise the isolated camera render path, not the fallback placeholder.");
+                Assert.That(PreviewCloneLifecycleProbe.observed, Is.True,
+                    "The ExecuteAlways probe must observe activation of the rendered thumbnail clone.");
+                var thumbnailPreviewScene = PreviewCloneLifecycleProbe.observedScene;
+                Assert.That(thumbnailPreviewScene.IsValid() && EditorSceneManager.IsPreviewScene(thumbnailPreviewScene), Is.True,
+                    "The clone's OnEnable must run in a valid isolated Preview Scene.");
+                Assert.That(PreviewCloneLifecycleProbe.sourceWasDirtyDuringCallback, Is.EqualTo(wasDirty));
+                Assert.That(PreviewCloneLifecycleProbe.sourceRootCountDuringCallback, Is.EqualTo(rootCount));
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                 Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeThumbnail),
                     "Thumbnail rendering must not open or close any regular Scene.");
                 Assert.That(sourceScene.rootCount, Is.EqualTo(rootCount));
                 Assert.That(sourceScene.isDirty, Is.EqualTo(wasDirty));
                 Assert.That(source != null, Is.True);
+                Assert.That(thumbnailPreviewScene.IsValid(), Is.False,
+                    "Thumbnail cleanup must dispose the private Preview Scene that contained the direct clone.");
             }
             finally
             {
+                PreviewCloneLifecycleProbe.Disarm();
                 cache.Dispose();
                 if (source != null) Object.DestroyImmediate(source);
                 if (activeBefore.IsValid()) SceneManager.SetActiveScene(activeBefore);

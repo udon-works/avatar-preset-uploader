@@ -18,40 +18,38 @@ namespace UdonWorks.AvatarPresetUploader
             if (!destinationScene.IsValid() || !EditorSceneManager.IsPreviewScene(destinationScene) ||
                 StageUtility.GetStageHandle(destinationScene) != currentStage)
                 throw new InvalidOperationException("The active preview Stage does not expose a valid destination Preview Scene.");
-            return CloneAndPlace(source,
-                StageUtility.PlaceGameObjectInCurrentStage,
-                clone => clone.scene == destinationScene && StageUtility.GetStageHandle(clone) == currentStage,
-                destinationScene);
+            return CloneIntoScene(source, destinationScene, currentStage);
         }
 
         internal static GameObject CloneIntoPreviewUtility(GameObject source, PreviewRenderUtility previewUtility)
         {
             if (source == null || previewUtility == null) return null;
-            return CloneAndPlace(source, previewUtility.AddSingleGO,
-                clone => clone.scene.IsValid() && EditorSceneManager.IsPreviewScene(clone.scene), default(Scene));
+            // The preview camera is assigned to the utility's private Scene; instantiate there
+            // so ExecuteAlways callbacks run in the isolated destination instead of a main Scene.
+            var destinationScene = previewUtility.camera.scene;
+            if (!destinationScene.IsValid() || !EditorSceneManager.IsPreviewScene(destinationScene))
+                throw new InvalidOperationException("PreviewRenderUtility did not expose a valid private Preview Scene through its camera.");
+            return CloneIntoScene(source, destinationScene, default(StageHandle));
         }
 
-        private static GameObject CloneAndPlace(GameObject source, Action<GameObject> place,
-            Func<GameObject, bool> destinationCheck, Scene expectedScene)
+        private static GameObject CloneIntoScene(GameObject source, Scene destinationScene, StageHandle expectedStage)
         {
             GameObject clone = null;
             try
             {
-                // Unity's 2022.3 PreviewSceneStage destination becomes invalid if an additive
-                // regular Scene is opened while the stage is active. Instantiate in the current
-                // Scene and transfer synchronously to the isolated destination.
-                clone = UnityEngine.Object.Instantiate(source);
+                clone = (GameObject)UnityEngine.Object.Instantiate(source, destinationScene);
                 if (clone == null)
                     throw new InvalidOperationException("Unity did not create a preview clone.");
-                place(clone);
-                if (!destinationCheck(clone))
+                bool stageMatches = !expectedStage.IsValid() || StageUtility.GetStageHandle(clone) == expectedStage;
+                if (clone.scene != destinationScene || !stageMatches)
                 {
                     var cloneStage = StageUtility.GetStageHandle(clone);
                     var currentStage = StageUtility.GetCurrentStageHandle();
-                    throw new InvalidOperationException("Unity did not place the preview clone into its isolated destination. " +
+                    throw new InvalidOperationException("Unity did not instantiate the preview clone into its isolated destination. " +
                         "Clone scene='" + clone.scene.name + "' (handle " + clone.scene.handle + ", valid " + clone.scene.IsValid() +
-                        "), expected scene='" + expectedScene.name + "' (handle " + expectedScene.handle + "), exact scene match=" +
-                        (clone.scene == expectedScene) + ", clone stage matches current stage=" + (cloneStage == currentStage) + ".");
+                        "), expected scene='" + destinationScene.name + "' (handle " + destinationScene.handle + "), exact scene match=" +
+                        (clone.scene == destinationScene) + ", clone stage matches expected stage=" +
+                        (expectedStage.IsValid() && cloneStage == expectedStage) + ", current stage matches clone=" + (cloneStage == currentStage) + ".");
                 }
                 clone.hideFlags = HideFlags.DontSave;
                 foreach (var behaviour in clone.GetComponentsInChildren<Behaviour>(true))

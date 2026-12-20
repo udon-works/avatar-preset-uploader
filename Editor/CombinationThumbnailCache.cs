@@ -102,7 +102,14 @@ namespace UdonWorks.AvatarPresetUploader
                 RenderTexture.active = previousTarget;
                 try
                 {
-                    if (previewUtility != null) previewUtility.Cleanup();
+                    try
+                    {
+                        if (clone != null) UnityEngine.Object.DestroyImmediate(clone);
+                    }
+                    finally
+                    {
+                        if (previewUtility != null) previewUtility.Cleanup();
+                    }
                 }
                 finally
                 {
