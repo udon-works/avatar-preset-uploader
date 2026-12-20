@@ -1,5 +1,8 @@
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using System.Runtime.CompilerServices;
+
+[assembly: InternalsVisibleTo("UdonWorks.AvatarPresetUploader.Tests")]
 
 namespace UdonWorks.AvatarPresetUploader.Tests
 {
@@ -17,8 +20,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         private static bool expectedSourceDirty;
         private static int expectedSourceRootCount;
         private static Scene expectedDestinationScene;
-        internal static bool sourceWasDirtyDuringCallback;
-        internal static int sourceRootCountDuringCallback;
 
         internal static void Arm(GameObject source, Scene destination, bool sourceDirty, int sourceRootCount)
         {
@@ -65,13 +66,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             if (expectedSource == null || gameObject == expectedSource) return;
             callbackCount++;
             lastCallbackScene = gameObject.scene;
-            callbacksUsedExpectedScene &= expectedDestinationScene.IsValid()
-                ? gameObject.scene == expectedDestinationScene
-                : UnityEditor.SceneManagement.EditorSceneManager.IsPreviewScene(gameObject.scene);
+            callbacksUsedExpectedScene &= gameObject.scene == expectedDestinationScene;
             sourceWasDirtyDuringCallback = expectedSource.scene.isDirty;
             sourceRootCountDuringCallback = expectedSource.scene.rootCount;
             callbacksPreservedSourceState &= sourceWasDirtyDuringCallback == expectedSourceDirty &&
                 sourceRootCountDuringCallback == expectedSourceRootCount;
         }
+
+        private static bool sourceWasDirtyDuringCallback;
+        private static int sourceRootCountDuringCallback;
     }
 }

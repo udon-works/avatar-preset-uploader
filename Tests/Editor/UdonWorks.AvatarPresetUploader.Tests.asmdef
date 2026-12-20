@@ -1,7 +1,7 @@
 {
   "name": "UdonWorks.AvatarPresetUploader.Tests",
   "rootNamespace": "UdonWorks.AvatarPresetUploader.Tests",
-  "references": ["UdonWorks.AvatarPresetUploader.Editor"],
+  "references": ["UdonWorks.AvatarPresetUploader.Editor", "UdonWorks.AvatarPresetUploader.Tests.Runtime"],
   "includePlatforms": ["Editor"],
   "excludePlatforms": [],
   "allowUnsafeCode": false,

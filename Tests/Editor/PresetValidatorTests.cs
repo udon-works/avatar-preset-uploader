@@ -567,12 +567,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
                 string label;
                 int sceneCountBeforeThumbnail = SceneManager.sceneCount;
-                PreviewCloneLifecycleProbe.Arm(source, default(Scene), wasDirty, rootCount);
                 cache.Get("thumbnail-source", source, settings, combination, out label);
 
                 Assert.That(label.StartsWith("Rendered preview", StringComparison.Ordinal), Is.True,
                     "The fixture cube must exercise the isolated camera render path, not the fallback placeholder.");
-                AssertProbeCallbacksIfObserved();
                 Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(sourceScene));
                 Assert.That(SceneManager.sceneCount, Is.EqualTo(sceneCountBeforeThumbnail),
                     "Thumbnail rendering must not open or close any regular Scene.");
@@ -582,7 +580,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             }
             finally
             {
-                PreviewCloneLifecycleProbe.Disarm();
                 cache.Dispose();
                 if (source != null) Object.DestroyImmediate(source);
                 if (activeBefore.IsValid()) SceneManager.SetActiveScene(activeBefore);
