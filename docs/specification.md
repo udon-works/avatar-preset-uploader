@@ -16,13 +16,24 @@ The next milestone is an interactive UI/UX prototype in Unity 2022.3.22f1. Simul
 ## 2. Combinations
 
 - Numbered tabs (1. Configure, 2. Combinations, 3. Build & Publish) are freely navigable, not a wizard.
+- Keep the existing two-column layout: filters on the left and the combination lists on the right.
 - Show a thumbnail grid with lazy generation, visible-card priority and caching. Clicking a card changes the detail preview independently of its enabled state.
 - Use the native Scene view for interactive orbit, pan and zoom of a temporary non-destructive preview. Never dirty the original scene, alter source objects/assets, or pollute Undo; restore the previous stage on exit. Preserve existing dirty state.
-- Provide collapsible group filters with per-option Any/Include/Exclude, AND across conditions; enabled/pending status, upload status, new/pending and name search; reset filters. Size/rank filters are deferred until real measurements exist.
+- The right-hand list starts with a collapsible Pending Review section whenever unresolved combinations exist. It is independent of the normal list filters, so filtering the regular list never hides the review reminder or pending items. Hide the section when no pending combinations remain. Do not require a separate editor window or page.
+- Pending Review uses the same combination-card capabilities as the regular list: preview, rename, inspect and change the recommendation, and confirm Enable or Disable. Confirmation is available from both Pending Review and the regular list. A confirmed item immediately leaves Pending Review; it remains visible in the regular list according to that list's filters.
+- The regular list has an Include pending toggle. When enabled, pending combinations can appear alongside confirmed combinations if they match the regular list's active filters; when disabled, pending combinations are omitted. This toggle never affects Pending Review.
+- Pending Review supports filtering its own pending items using the same search/filter capabilities, scoped to that section; it must not change the regular list's filters or results.
+- The left filter pane has mutually exclusive Search by Name and Filter by Options modes. Only the selected mode is enabled; the other is visibly disabled. Switching modes preserves each mode's previous criteria, and only the active mode affects the regular list.
+- Filter by Options uses collapsible group panels. Each option has three states: Include, Ignore and Exclude. Include is shown with a check, Ignore with a neutral horizontal mark, and Exclude with a subdued distinct mark plus a strike-through option name. Include/Exclude conditions are counted in the group header (for example, `2 conditions`); Ignore is not counted.
+- Group matching defaults to Match any. Multiple Allowed groups expose Match all only inside collapsed Advanced matching options; Choose One groups use Match any without exposing a matching-mode control. Group results are combined with AND. Within a group, included options use OR for Match any or AND for Match all; every excluded option is ANDed as a negated condition with the include expression. A group with no Include conditions applies only its Exclude conditions; a group with neither Include nor Exclude conditions imposes no constraint.
+- Group panels and the overall Filters panel are collapsible and their expanded states are remembered. Groups with many options initially show a short subset (approximately five) with Show all; Show all and group-local search text are temporary and are not remembered. Group-local search is available when the full option list is expanded.
+- Each group has an overflow menu item labeled `Reset filters` with tooltip `Reset filters in this group`. It resets only that group's option states to Ignore and does not change the group definition or options. `Reset all` resets all filter criteria.
+- Persist filter criteria across editor restarts. Also remember the selected search mode, group matching mode and panel/group expansion states. Do not persist Show all or group-local search text.
+- Keep low-frequency filters such as freshness and execution details in a collapsed advanced area. Keep Pending separate from Enabled/Disabled decision filters.
 - Enabled means managed as an avatar; Disabled means not managed; Pending means awaiting an explicit decision. Pending displays a recommended Enabled or Disabled value, not a confirmed decision. New combinations recommend Enabled. Reappearing combinations recommend their previous decision but are Pending; unchanged existing combinations retain their confirmed state.
-- Users explicitly enable or disable pending combinations. Show pending count on the tab and a prominent notice while any remain. Provide a pending-only filter.
-- Pending-only bulk confirmation: confirm recommendations, confirm opposite recommendations, enable all, disable all. Use a primary recommended action plus dropdown. Do not modify already confirmed decisions.
+- Pending-only bulk confirmation: confirm recommendations, confirm opposite recommendations, enable all, disable all. Use a primary recommended action plus dropdown. Do not modify already confirmed decisions. Bulk actions must clearly state their target scope and confirm consequential changes.
 - Provide compact bulk enabled-state controls with clear all/filtered scope. Do not conflate enabled state with upload selection.
+- Size/rank filters are deferred until real measurements exist.
 
 ## 3. Build & Publish
 
