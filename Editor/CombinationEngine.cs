@@ -4,7 +4,67 @@ using System.Linq;
 
 namespace UdonWorks.AvatarPresetUploader
 {
-    public enum PendingAction { Recommendations, OppositeRecommendations, EnableAll, DisableAll }
+    public enum PendingAction { Recommendations, EnableAll, DisableAll }
+    public sealed class PendingConfirmationResult
+    {
+        public int enabled, disabled, skipped;
+        public int Applied { get { return enabled + disabled; } }
+    }
+
+    public static class CombinationFilterEngine
+    {
+        public static List<CombinationRecord> Filter(AvatarPresetSettings settings)
+        {
+            var valid = new HashSet<string>(settings.groups.Where(g => g != null && g.options != null).SelectMany(g => g.options).Where(o => o != null).Select(o => o.id), StringComparer.Ordinal);
+            var choices = settings.optionFilters.Where(x => x != null && valid.Contains(x.optionId)).GroupBy(x => x.optionId).ToDictionary(x => x.Key, x => x.Last().choice, StringComparer.Ordinal);
+            var matches = settings.groupMatches.Where(x => x != null).GroupBy(x => x.groupId).ToDictionary(x => x.Key, x => x.Last().matchAll, StringComparer.Ordinal);
+            return settings.combinations.Where(c => c.wasPresent && Matches(settings, c, choices, matches)).ToList();
+        }
+
+        static bool Matches(AvatarPresetSettings settings, CombinationRecord c, Dictionary<string, FilterChoice> choices, Dictionary<string, bool> matches)
+        {
+            if (settings.filterMode == CombinationFilterMode.SearchByName && !string.IsNullOrWhiteSpace(settings.search) && settings.DisplayName(c).IndexOf(settings.search, StringComparison.OrdinalIgnoreCase) < 0) return false;
+            if (settings.filterMode == CombinationFilterMode.FilterByOptions)
+            foreach (var group in settings.groups.Where(g => g != null && g.options != null))
+            {
+                var included = group.options.Where(o => o != null && choices.ContainsKey(o.id) && choices[o.id] == FilterChoice.Include).Select(o => o.id).ToList();
+                var excluded = group.options.Where(o => o != null && choices.ContainsKey(o.id) && choices[o.id] == FilterChoice.Exclude).Select(o => o.id).ToList();
+                if (excluded.Any(c.optionIds.Contains)) return false;
+                bool all = group.mode == GroupMode.MultipleAllowed && matches.ContainsKey(group.id) && matches[group.id];
+                if (included.Count > 0 && (all ? included.Any(id => !c.optionIds.Contains(id)) : included.All(id => !c.optionIds.Contains(id)))) return false;
+            }
+            if (settings.decisionFilter >= 0 && (int)c.decision != settings.decisionFilter) return false;
+            if (settings.pendingHistoryFilter == 0 && (c.decision != CombinationDecision.Pending || c.confirmedBefore) || settings.pendingHistoryFilter == 1 && (c.decision != CombinationDecision.Pending || !c.confirmedBefore)) return false;
+            if (settings.uploadFilter >= 0)
+            {
+                bool latest = settings.platforms.Any(p => p.combinationId == c.id && DemoPipeline.Freshness(p) == DemoFreshness.Latest);
+                bool failed = settings.platforms.Any(p => p.combinationId == c.id && (p.build == OperationStatus.BuildFailed || p.upload == OperationStatus.UploadFailed));
+                if (settings.uploadFilter == 0 && latest || settings.uploadFilter == 1 && !latest || settings.uploadFilter == 2 && !failed) return false;
+            }
+            return true;
+        }
+
+        public static bool IsUnfiltered(AvatarPresetSettings settings, IEnumerable<CombinationRecord> filtered)
+        {
+            var all = settings.combinations.Where(c => c.wasPresent).Select(c => c.id).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            var shown = filtered.Select(c => c.id).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            return all.SequenceEqual(shown, StringComparer.Ordinal);
+        }
+
+        public static List<CombinationRecord> PendingReview(IEnumerable<CombinationRecord> filtered) { return filtered.Where(c => c.decision == CombinationDecision.Pending).ToList(); }
+        public static List<CombinationRecord> Regular(IEnumerable<CombinationRecord> filtered, bool includePending) { return filtered.Where(c => includePending || c.decision != CombinationDecision.Pending).ToList(); }
+        public static bool UpdatePendingReviewPresentation(AvatarPresetSettings settings)
+        {
+            var ids = Filter(settings).Where(x => x.decision == CombinationDecision.Pending).Select(x => x.id).OrderBy(x => x, StringComparer.Ordinal).ToList();
+            bool created = ids.Except(settings.observedPendingIds, StringComparer.Ordinal).Any();
+            bool expanded = settings.pendingReviewExpanded;
+            bool changed = !ids.SequenceEqual(settings.observedPendingIds, StringComparer.Ordinal) || settings.pendingReviewHadItems != (ids.Count > 0);
+            if (ids.Count > 0 && (!settings.pendingReviewHadItems || created)) settings.pendingReviewExpanded = true;
+            settings.pendingReviewHadItems = ids.Count > 0;
+            settings.observedPendingIds = ids;
+            return changed || expanded != settings.pendingReviewExpanded;
+        }
+    }
 
     public static class CombinationEngine
     {
@@ -101,6 +161,12 @@ namespace UdonWorks.AvatarPresetUploader
             var selected = settings.FindCombination(settings.selectedCombinationId);
             if (selected == null || !selected.wasPresent) settings.selectedCombinationId = settings.combinations.FirstOrDefault(x => x.wasPresent)?.id ?? "";
             SyncObsoleteUploads(settings);
+            var groupIds = new HashSet<string>(settings.groups.Where(x => x != null).Select(x => x.id), StringComparer.Ordinal);
+            var optionIds = new HashSet<string>(settings.groups.Where(x => x != null && x.options != null).SelectMany(x => x.options).Where(x => x != null).Select(x => x.id), StringComparer.Ordinal);
+            settings.optionFilters.RemoveAll(x => x == null || !optionIds.Contains(x.optionId));
+            settings.groupMatches.RemoveAll(x => x == null || !groupIds.Contains(x.groupId));
+            settings.expandedFilters.RemoveAll(x => !groupIds.Contains(x));
+            settings.observedPendingIds.RemoveAll(id => { var item = settings.FindCombination(id); return item == null || !item.wasPresent || item.decision != CombinationDecision.Pending; });
         }
 
         public static Dictionary<string, string> CaptureHistoricalNames(AvatarPresetSettings settings)
@@ -153,15 +219,26 @@ namespace UdonWorks.AvatarPresetUploader
 
     public static class DemoPipeline
     {
-        public static void ConfirmPending(IEnumerable<CombinationRecord> combinations, PendingAction action)
+        public static PendingConfirmationResult ConfirmPending(IEnumerable<CombinationRecord> combinations, PendingAction action)
         {
+            var result = new PendingConfirmationResult();
             foreach (var combination in combinations.Where(x => x.decision == CombinationDecision.Pending))
             {
-                bool enabled = action == PendingAction.Recommendations ? combination.recommendedEnabled :
-                    action == PendingAction.OppositeRecommendations ? !combination.recommendedEnabled : action == PendingAction.EnableAll;
+                bool enabled = action == PendingAction.Recommendations ? combination.recommendedEnabled : action == PendingAction.EnableAll;
                 combination.decision = enabled ? CombinationDecision.Enabled : CombinationDecision.Disabled;
                 combination.lastConfirmedEnabled = enabled;
+                if (enabled) result.enabled++; else result.disabled++;
             }
+            return result;
+        }
+
+        public static PendingConfirmationResult ConfirmPendingSnapshot(IEnumerable<CombinationRecord> targetSnapshot, PendingAction action)
+        {
+            var snapshot = targetSnapshot.ToList();
+            int eligible = snapshot.Count(x => x.decision == CombinationDecision.Pending);
+            var result = ConfirmPending(snapshot, action);
+            result.skipped = snapshot.Count - eligible;
+            return result;
         }
 
         public static void RecoverInterrupted(AvatarPresetSettings settings)

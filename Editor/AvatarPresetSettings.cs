@@ -10,7 +10,10 @@ namespace UdonWorks.AvatarPresetUploader
     public enum CombinationDecision { Pending, Enabled, Disabled }
     public enum OperationStatus { NotStarted, Queued, Building, Built, Uploading, Uploaded, BuildFailed, UploadFailed, Canceled, Verifying }
     public enum DemoFreshness { Unknown, New, Update, Latest }
-    public enum FilterChoice { Any, Include, Exclude }
+    public enum FilterChoice { Ignore, Include, Exclude }
+    public enum CombinationFilterMode { SearchByName, FilterByOptions }
+    [Serializable] public sealed class OptionFilterState { public string optionId; public FilterChoice choice; }
+    [Serializable] public sealed class GroupMatchState { public string groupId; public bool matchAll; }
 
     [Serializable] public sealed class PresetOption { public string id = Guid.NewGuid().ToString("N"); public string name = "New option"; public List<string> targetIds = new List<string>(); }
     [Serializable] public sealed class FeatureGroup { public string id = Guid.NewGuid().ToString("N"); public string name = "New group"; public GroupMode mode; public List<PresetOption> options = new List<PresetOption>(); }
@@ -66,6 +69,19 @@ namespace UdonWorks.AvatarPresetUploader
         public List<string> runPlatformKeys = new List<string>();
         public List<ObsoleteUpload> obsoleteUploads = new List<ObsoleteUpload>();
         public List<string> expandedFilters = new List<string>();
+        public List<OptionFilterState> optionFilters = new List<OptionFilterState>();
+        public List<GroupMatchState> groupMatches = new List<GroupMatchState>();
+        public CombinationFilterMode filterMode;
+        public bool filtersExpanded = true;
+        public bool advancedFiltersExpanded;
+        public bool advancedMatchingExpanded;
+        public bool includePending;
+        public bool pendingReviewExpanded = true;
+        public bool pendingReviewHadItems;
+        public List<string> observedPendingIds = new List<string>();
+        public int decisionFilter = -1;
+        public int uploadFilter = -1;
+        public int pendingHistoryFilter = -1;
         public string selectedCombinationId = "";
         public string search = "";
         public string errorCombinationId = "";

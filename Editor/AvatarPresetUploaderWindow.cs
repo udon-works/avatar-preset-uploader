@@ -12,11 +12,12 @@ namespace UdonWorks.AvatarPresetUploader
     {
         const string SettingsPath = "Assets/AvatarPresetUploader/AvatarPresetUploaderSettings.asset";
         AvatarPresetSettings settings;
-        int tab, decisionFilter = -1, uploadFilter = -1, pendingHistoryFilter = -1;
+        int tab;
         Vector2 configureScroll, filterScroll, cardsScroll, errorScroll;
         float tableScrollY;
         bool showRawLog, followActiveRows = true;
-        readonly Dictionary<string, FilterChoice> optionFilters = new Dictionary<string, FilterChoice>();
+        readonly Dictionary<string, bool> showAllGroups = new Dictionary<string, bool>();
+        readonly Dictionary<string, string> groupSearch = new Dictionary<string, string>();
         readonly CombinationThumbnailCache thumbnails = new CombinationThumbnailCache();
         CombinationPreviewStage previewStage;
         Stage previousStage;
@@ -27,7 +28,7 @@ namespace UdonWorks.AvatarPresetUploader
 
         [MenuItem("Tools/Udon Works/Avatar Preset Uploader")]
         public static void Open() { var w = GetWindow<AvatarPresetUploaderWindow>(); w.titleContent = new GUIContent("Avatar Presets"); w.minSize = new Vector2(620, 440); }
-        void OnEnable() { settings = LoadOrCreate(); CombinationEngine.Reconcile(settings); Resume(); lastTick = EditorApplication.timeSinceStartup; EditorApplication.update += Tick; }
+        void OnEnable() { settings = LoadOrCreate(); CombinationEngine.Reconcile(settings); RefreshPendingPresentation(); Resume(); lastTick = EditorApplication.timeSinceStartup; EditorApplication.update += Tick; }
         void OnDisable() { EditorApplication.update -= Tick; ClosePreview(); thumbnails.Dispose(); SaveNow(); }
 
         static AvatarPresetSettings LoadOrCreate()
@@ -123,6 +124,7 @@ namespace UdonWorks.AvatarPresetUploader
         }
         void DrawCombinations()
         {
+            RefreshPendingPresentation();
             int pending = settings.combinations.Count(x => x.wasPresent && x.decision == CombinationDecision.Pending);
             if (pending > 0) EditorGUILayout.HelpBox(pending + " decision(s) pending. Recommendations are not confirmed.", MessageType.Warning);
             EditorGUILayout.BeginHorizontal(); DrawFilters(); DrawCards(); EditorGUILayout.EndHorizontal();
@@ -131,65 +133,92 @@ namespace UdonWorks.AvatarPresetUploader
         }
         void DrawFilters()
         {
-            EditorGUILayout.BeginVertical(GUILayout.Width(Mathf.Clamp(position.width * .29f, 180, 260)));
-            EditorGUILayout.LabelField("Filters · AND", EditorStyles.boldLabel); filterScroll = EditorGUILayout.BeginScrollView(filterScroll, GUILayout.Height(Mathf.Max(220, position.height - 235)));
-            settings.search = EditorGUILayout.TextField("Name", settings.search);
-            if (GUILayout.Button("Reset filters")) { optionFilters.Clear(); decisionFilter = uploadFilter = pendingHistoryFilter = -1; settings.search = ""; }
-            foreach (var g in settings.groups)
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(Mathf.Clamp(position.width * .29f, 180, 260)));
+            settings.filtersExpanded = EditorGUILayout.Foldout(settings.filtersExpanded, "Filters", true, EditorStyles.boldLabel);
+            if (settings.filtersExpanded)
             {
-                bool open = settings.expandedFilters.Contains(g.id); bool next = EditorGUILayout.Foldout(open, g.name, true);
-                if (next != open) { if (next) settings.expandedFilters.Add(g.id); else settings.expandedFilters.Remove(g.id); }
-                if (next) foreach (var o in g.options) { FilterChoice f; if (!optionFilters.TryGetValue(o.id, out f)) f = FilterChoice.Any; var nf = (FilterChoice)EditorGUILayout.EnumPopup(o.name, f); if (nf != f) optionFilters[o.id] = nf; }
+                filterScroll = EditorGUILayout.BeginScrollView(filterScroll, GUILayout.Height(Mathf.Max(220, position.height - 235)));
+                EditorGUILayout.BeginHorizontal(); settings.filterMode = (CombinationFilterMode)GUILayout.Toolbar((int)settings.filterMode, new[] { "Search by Name", "Filter by Options" });
+                if (GUILayout.Button("Reset all", GUILayout.Width(58))) ResetFilters(); EditorGUILayout.EndHorizontal();
+                using (new EditorGUI.DisabledScope(settings.filterMode != CombinationFilterMode.SearchByName)) settings.search = EditorGUILayout.TextField("Name", settings.search);
+                using (new EditorGUI.DisabledScope(settings.filterMode != CombinationFilterMode.FilterByOptions))
+                foreach (var g in settings.groups)
+                {
+                    if (g == null || g.options == null) continue;
+                    int includes = settings.optionFilters.Count(x => x != null && x.choice == FilterChoice.Include && g.options.Any(o => o != null && o.id == x.optionId));
+                    int excludes = settings.optionFilters.Count(x => x != null && x.choice == FilterChoice.Exclude && g.options.Any(o => o != null && o.id == x.optionId));
+                    EditorGUILayout.BeginHorizontal(); bool open = settings.expandedFilters.Contains(g.id); bool next = EditorGUILayout.Foldout(open, g.name + " (" + includes + " include, " + excludes + " exclude)", true);
+                    if (next != open) { if (next) settings.expandedFilters.Add(g.id); else settings.expandedFilters.Remove(g.id); }
+                    if (GUILayout.Button(new GUIContent("...", "Group filter actions"), EditorStyles.miniButton, GUILayout.Width(28))) GroupFilterMenu(g); EditorGUILayout.EndHorizontal();
+                    if (!next) continue;
+                    if (!showAllGroups.ContainsKey(g.id)) showAllGroups[g.id] = false;
+                    bool expanded = showAllGroups[g.id]; int limit = expanded ? g.options.Count : Math.Min(5, g.options.Count);
+                    if (expanded) { string query; groupSearch.TryGetValue(g.id, out query); groupSearch[g.id] = EditorGUILayout.TextField("Search options", query ?? ""); }
+                    for (int i = 0; i < g.options.Count && (expanded || i < limit); i++)
+                    {
+                        var o = g.options[i]; if (o == null || expanded && !string.IsNullOrEmpty(groupSearch[g.id]) && o.name.IndexOf(groupSearch[g.id], StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        var state = GetOptionFilter(o.id); string label = state == FilterChoice.Exclude ? "[-] Excluded: " + o.name : state == FilterChoice.Include ? "[+] Include: " + o.name : "[ ] Ignore: " + o.name;
+                        if (GUILayout.Button(new GUIContent(label, "Cycle Include / Ignore / Exclude"), EditorStyles.miniButton)) SetOptionFilter(o.id, state == FilterChoice.Ignore ? FilterChoice.Include : state == FilterChoice.Include ? FilterChoice.Exclude : FilterChoice.Ignore);
+                    }
+                    if (!expanded && g.options.Count > 5 && GUILayout.Button("Show all (" + g.options.Count + ")", EditorStyles.miniButton)) showAllGroups[g.id] = true;
+                    if (g.mode == GroupMode.MultipleAllowed)
+                    {
+                        settings.advancedMatchingExpanded = EditorGUILayout.Foldout(settings.advancedMatchingExpanded, "Advanced matching", true);
+                        if (settings.advancedMatchingExpanded) SetGroupMatchAll(g.id, EditorGUILayout.ToggleLeft("Match all included options", GetGroupMatchAll(g.id)));
+                    }
+                }
+                DrawSharedFilters();
+                settings.advancedFiltersExpanded = EditorGUILayout.Foldout(settings.advancedFiltersExpanded, "Advanced filters", true);
+                if (settings.advancedFiltersExpanded) settings.uploadFilter = ChoiceToolbar("Freshness / execution", settings.uploadFilter, new[] { "Any", "Not latest", "Latest", "Failed" });
+                EditorGUILayout.EndScrollView();
             }
-            EditorGUILayout.LabelField("Decision", EditorStyles.boldLabel);
-            if (GUILayout.Button("Any decision")) decisionFilter = -1; if (GUILayout.Button("Pending only")) decisionFilter = 0; if (GUILayout.Button("Enabled")) decisionFilter = 1; if (GUILayout.Button("Disabled")) decisionFilter = 2;
-            EditorGUILayout.LabelField("Pending history", EditorStyles.boldLabel);
-            if (GUILayout.Button("Any pending")) pendingHistoryFilter = -1; if (GUILayout.Button("New pending")) pendingHistoryFilter = 0; if (GUILayout.Button("Reappeared pending")) pendingHistoryFilter = 1;
-            EditorGUILayout.LabelField("Freshness / execution", EditorStyles.boldLabel);
-            if (GUILayout.Button("Any freshness / status")) uploadFilter = -1; if (GUILayout.Button("Not latest")) uploadFilter = 0; if (GUILayout.Button("Latest")) uploadFilter = 1; if (GUILayout.Button("Execution failed")) uploadFilter = 2;
-            EditorGUILayout.EndScrollView(); EditorGUILayout.EndVertical();
+            EditorGUILayout.EndVertical();
         }
-        List<CombinationRecord> Visible()
+        void DrawSharedFilters()
         {
-            return settings.combinations.Where(c => c.wasPresent && Match(c)).ToList();
+            settings.decisionFilter = ChoiceToolbar("Decision", settings.decisionFilter, new[] { "Any decision", "Pending", "Enabled", "Disabled" });
+            settings.pendingHistoryFilter = ChoiceToolbar("Pending history", settings.pendingHistoryFilter, new[] { "Any pending", "New pending", "Reappeared" });
         }
-        bool Match(CombinationRecord c)
+        static int ChoiceToolbar(string label, int value, string[] choices) { int selected = EditorGUILayout.Popup(label, Mathf.Clamp(value + 1, 0, choices.Length - 1), choices); return selected - 1; }
+        FilterChoice GetOptionFilter(string id) { var x = settings.optionFilters.Find(v => v != null && v.optionId == id); return x == null ? FilterChoice.Ignore : x.choice; }
+        void SetOptionFilter(string id, FilterChoice value) { var x = settings.optionFilters.Find(v => v != null && v.optionId == id); if (x == null) settings.optionFilters.Add(new OptionFilterState { optionId = id, choice = value }); else x.choice = value; }
+        bool GetGroupMatchAll(string id) { var x = settings.groupMatches.Find(v => v != null && v.groupId == id); return x != null && x.matchAll; }
+        void SetGroupMatchAll(string id, bool value) { var x = settings.groupMatches.Find(v => v != null && v.groupId == id); if (x == null) settings.groupMatches.Add(new GroupMatchState { groupId = id, matchAll = value }); else x.matchAll = value; }
+        void ResetGroupFilters(FeatureGroup g) { var ids = new HashSet<string>(g.options.Where(x => x != null).Select(x => x.id)); settings.optionFilters.RemoveAll(x => x == null || ids.Contains(x.optionId)); }
+        void GroupFilterMenu(FeatureGroup group) { var menu = new GenericMenu(); menu.AddItem(new GUIContent("Reset filters", "Reset filters in this group"), false, () => { ResetGroupFilters(group); Save("Reset group filters"); }); menu.ShowAsContext(); }
+        void ResetFilters() { settings.optionFilters.Clear(); settings.groupMatches.Clear(); settings.search = ""; settings.decisionFilter = settings.uploadFilter = settings.pendingHistoryFilter = -1; Save("Reset all filters"); }
+        List<CombinationRecord> Visible() { return CombinationFilterEngine.Filter(settings); }
+        void RefreshPendingPresentation()
         {
-            var name = settings.DisplayName(c); if (!string.IsNullOrWhiteSpace(settings.search) && name.IndexOf(settings.search, StringComparison.OrdinalIgnoreCase) < 0) return false;
-            foreach (var f in optionFilters) { bool has = c.optionIds.Contains(f.Key); if (f.Value == FilterChoice.Include && !has || f.Value == FilterChoice.Exclude && has) return false; }
-            if (decisionFilter == 0 && c.decision != CombinationDecision.Pending || decisionFilter == 1 && c.decision != CombinationDecision.Enabled || decisionFilter == 2 && c.decision != CombinationDecision.Disabled) return false;
-            if (pendingHistoryFilter == 0 && (c.decision != CombinationDecision.Pending || c.confirmedBefore) || pendingHistoryFilter == 1 && (c.decision != CombinationDecision.Pending || !c.confirmedBefore)) return false;
-            if (uploadFilter >= 0)
-            {
-                bool latest = settings.platforms.Any(p => p.combinationId == c.id && DemoPipeline.Freshness(p) == DemoFreshness.Latest);
-                bool failed = settings.platforms.Any(p => p.combinationId == c.id && (p.build == OperationStatus.BuildFailed || p.upload == OperationStatus.UploadFailed));
-                if (uploadFilter == 0 && latest || uploadFilter == 1 && !latest || uploadFilter == 2 && !failed) return false;
-            }
-            return true;
+            bool changed = CombinationFilterEngine.UpdatePendingReviewPresentation(settings);
+            if (changed) { EditorUtility.SetDirty(settings); ScheduleSave(); }
         }
         void DrawCards()
         {
-            var cards = Visible(); EditorGUILayout.BeginVertical(); EditorGUILayout.BeginHorizontal(); GUILayout.Label(cards.Count + " combination(s)", EditorStyles.boldLabel);
-            if (GUILayout.Button("Confirm recommendations", GUILayout.Width(Mathf.Min(175, position.width * .25f)))) ApplyPending(0, false);
-            if (GUILayout.Button("More pending ▾", GUILayout.Width(Mathf.Min(140, position.width * .21f)))) PendingMenu();
-            if (GUILayout.Button("Bulk enabled ▾", GUILayout.Width(Mathf.Min(140, position.width * .21f)))) EnabledMenu(); EditorGUILayout.EndHorizontal();
-            float viewportHeight = Mathf.Max(220, position.height - 235);
-            cardsScroll = EditorGUILayout.BeginScrollView(cardsScroll, GUILayout.Height(viewportHeight));
-            int columns = Mathf.Max(1, Mathf.FloorToInt((position.width - 280) / 174));
-            int rowCount = (cards.Count + columns - 1) / columns;
-            int firstRow = Mathf.Clamp(Mathf.FloorToInt(cardsScroll.y / 150), 0, rowCount);
-            int lastRow = Mathf.Clamp(Mathf.CeilToInt((cardsScroll.y + viewportHeight) / 150), firstRow, rowCount);
-            GUILayout.Space(firstRow * 150);
-            for (int i = firstRow * columns; i < Math.Min(cards.Count, lastRow * columns); i += columns)
+            var filtered = Visible(); var pending = CombinationFilterEngine.PendingReview(filtered); var regular = CombinationFilterEngine.Regular(filtered, settings.includePending);
+            EditorGUILayout.BeginVertical(); EditorGUILayout.BeginHorizontal(); GUILayout.Label(filtered.Count + " matching combination(s)", EditorStyles.boldLabel);
+            using (new EditorGUI.DisabledScope(pending.Count == 0)) if (GUILayout.Button("Pending actions...", GUILayout.Width(130))) PendingMenu(filtered, pending);
+            if (GUILayout.Button("Bulk enabled...", GUILayout.Width(120))) EnabledMenu(); EditorGUILayout.EndHorizontal();
+            if (pending.Count > 0)
             {
-                EditorGUILayout.BeginHorizontal(); for (int j = 0; j < columns && i + j < cards.Count; j++) DrawCard(cards[i + j]); EditorGUILayout.EndHorizontal();
+                settings.pendingReviewExpanded = EditorGUILayout.Foldout(settings.pendingReviewExpanded, "Pending Review (" + pending.Count + ")", true, EditorStyles.foldoutHeader);
+                if (settings.pendingReviewExpanded) DrawCardGrid(pending);
             }
-            if (cards.Count == 0) EditorGUILayout.HelpBox("No combinations match these filters.", MessageType.Info);
-            else GUILayout.Space(Mathf.Max(0, (rowCount - lastRow) * 150));
-            EditorGUILayout.EndScrollView(); EditorGUILayout.EndVertical();
+            settings.includePending = EditorGUILayout.ToggleLeft("Include pending in regular list", settings.includePending);
+            DrawCardGrid(regular); EditorGUILayout.EndVertical();
+        }
+        void DrawCardGrid(List<CombinationRecord> cards)
+        {
+            float viewportHeight = Mathf.Max(180, position.height - 280); cardsScroll = EditorGUILayout.BeginScrollView(cardsScroll, GUILayout.Height(viewportHeight));
+            int columns = Mathf.Max(1, Mathf.FloorToInt((position.width - 280) / 174)); int rowCount = (cards.Count + columns - 1) / columns;
+            int firstRow = Mathf.Clamp(Mathf.FloorToInt(cardsScroll.y / 150), 0, rowCount); int lastRow = Mathf.Clamp(Mathf.CeilToInt((cardsScroll.y + viewportHeight) / 150), firstRow, rowCount); GUILayout.Space(firstRow * 150);
+            for (int i = firstRow * columns; i < Math.Min(cards.Count, lastRow * columns); i += columns) { EditorGUILayout.BeginHorizontal(); for (int j = 0; j < columns && i + j < cards.Count; j++) DrawCard(cards[i + j]); EditorGUILayout.EndHorizontal(); }
+            if (cards.Count == 0) GUILayout.Label("No combinations match these filters.", EditorStyles.miniLabel); else GUILayout.Space(Mathf.Max(0, (rowCount - lastRow) * 150)); EditorGUILayout.EndScrollView();
         }
         void DrawCard(CombinationRecord c)
         {
+            Color previousColor = GUI.color;
+            if (c.decision == CombinationDecision.Disabled) GUI.color = previousColor * new Color(.7f, .7f, .7f, 1f);
             GUIStyle cardStyle = c.id == settings.selectedCombinationId ? GUI.skin.FindStyle("selectionRect") ?? EditorStyles.helpBox : EditorStyles.helpBox;
             EditorGUILayout.BeginVertical(cardStyle, GUILayout.Width(160), GUILayout.Height(142));
             string thumbnailLabel;
@@ -199,9 +228,14 @@ namespace UdonWorks.AvatarPresetUploader
             bool nameSelected = GUILayout.Button(settings.DisplayName(c), EditorStyles.boldLabel, GUILayout.Height(24));
             if (imageSelected || nameSelected) { settings.selectedCombinationId = c.id; UpdateOpenPreview(c); Save("Select card preview"); }
             GUILayout.Label(Decision(c), EditorStyles.miniLabel); EditorGUILayout.BeginHorizontal();
-            using (new EditorGUI.DisabledScope(c.decision != CombinationDecision.Pending))
+            if (c.decision == CombinationDecision.Pending)
             { if (GUILayout.Button("Enable")) Confirm(c, true); if (GUILayout.Button("Disable")) Confirm(c, false); }
-            EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical();
+            else
+            {
+                bool enabled = c.decision == CombinationDecision.Enabled; bool next = GUILayout.Toggle(enabled, "Enabled", EditorStyles.toggle);
+                if (next != enabled) Confirm(c, next);
+            }
+            EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); GUI.color = previousColor;
         }
         void DrawDetail(CombinationRecord c)
         {
@@ -216,26 +250,29 @@ namespace UdonWorks.AvatarPresetUploader
         }
         static string Decision(CombinationRecord c) { return c.decision == CombinationDecision.Pending ? "PENDING · recommends " + (c.recommendedEnabled ? "Enabled" : "Disabled") : c.decision.ToString(); }
         void Confirm(CombinationRecord c, bool value) { c.decision = value ? CombinationDecision.Enabled : CombinationDecision.Disabled; c.lastConfirmedEnabled = value; Save("Confirm combination"); }
-        void PendingMenu()
+        void PendingMenu(List<CombinationRecord> filtered, List<CombinationRecord> pending)
         {
+            bool all = CombinationFilterEngine.IsUnfiltered(settings, filtered); string scope = all ? "all recommendations" : "all filtered recommendations";
             var m = new GenericMenu();
-            m.AddItem(new GUIContent("Filtered pending / Opposite recommendations"), false, () => ApplyPending(1, false));
-            m.AddItem(new GUIContent("Filtered pending / Enable all"), false, () => ApplyPending(2, false)); m.AddItem(new GUIContent("Filtered pending / Disable all"), false, () => ApplyPending(3, false));
-            m.AddSeparator(""); m.AddItem(new GUIContent("All pending / Apply recommendations"), false, () => ApplyPending(0, true)); m.AddItem(new GUIContent("All pending / Opposite recommendations"), false, () => ApplyPending(1, true));
-            m.AddItem(new GUIContent("All pending / Enable all"), false, () => ApplyPending(2, true)); m.AddItem(new GUIContent("All pending / Disable all"), false, () => ApplyPending(3, true)); m.ShowAsContext();
+            m.AddItem(new GUIContent("Confirm " + scope + " (" + pending.Count + ")"), false, () => OpenPendingConfirmation(pending, PendingAction.Recommendations));
+            m.AddItem(new GUIContent("Enable all filtered pending (" + pending.Count + ") (override recommendations)"), false, () => OpenPendingConfirmation(pending, PendingAction.EnableAll));
+            m.AddItem(new GUIContent("Disable all filtered pending (" + pending.Count + ") (override recommendations)"), false, () => OpenPendingConfirmation(pending, PendingAction.DisableAll)); m.ShowAsContext();
         }
-        void ApplyPending(int mode, bool all)
+        void OpenPendingConfirmation(List<CombinationRecord> rows, PendingAction action)
         {
-            var rows = all ? settings.combinations.Where(x => x.wasPresent) : Visible();
-            DemoPipeline.ConfirmPending(rows, mode == 0 ? PendingAction.Recommendations : mode == 1 ? PendingAction.OppositeRecommendations : mode == 2 ? PendingAction.EnableAll : PendingAction.DisableAll);
-            Save("Bulk confirm pending");
+            var dialog = CreateInstance<PendingConfirmationWindow>(); dialog.Initialize(settings, rows.Select(x => x.id).ToList(), action, this); dialog.ShowModalUtility();
+        }
+        internal void ApplyPendingSnapshot(List<string> ids, PendingAction action)
+        {
+            var records = ids.Select(settings.FindCombination).Where(x => x != null).ToList(); var result = DemoPipeline.ConfirmPendingSnapshot(records, action); result.skipped += ids.Count - records.Count;
+            Save("Bulk confirm pending"); ShowNotification(new GUIContent(result.Applied + " confirmed (" + result.enabled + " Enabled, " + result.disabled + " Disabled)" + (result.skipped > 0 ? "; " + result.skipped + " skipped" : "")));
         }
         void EnabledMenu()
         {
             var m = new GenericMenu(); m.AddItem(new GUIContent("Filtered / Enable"), false, () => SetEnabled(true, true)); m.AddItem(new GUIContent("Filtered / Disable"), false, () => SetEnabled(false, true));
             m.AddItem(new GUIContent("All / Enable"), false, () => SetEnabled(true, false)); m.AddItem(new GUIContent("All / Disable"), false, () => SetEnabled(false, false)); m.ShowAsContext();
         }
-        void SetEnabled(bool value, bool filtered) { var rows = filtered ? Visible() : settings.combinations.Where(x => x.wasPresent).ToList(); foreach (var c in rows) { c.decision = value ? CombinationDecision.Enabled : CombinationDecision.Disabled; c.lastConfirmedEnabled = c.recommendedEnabled = value; } Save("Bulk enabled state"); }
+        void SetEnabled(bool value, bool filtered) { var rows = (filtered ? Visible() : settings.combinations.Where(x => x.wasPresent).ToList()).Where(x => x.decision != CombinationDecision.Pending); foreach (var c in rows) { c.decision = value ? CombinationDecision.Enabled : CombinationDecision.Disabled; c.lastConfirmedEnabled = c.recommendedEnabled = value; } Save("Bulk enabled state"); }
         void DrawPublish(float top)
         {
             const float head = 58, foot = 54;
@@ -531,4 +568,32 @@ namespace UdonWorks.AvatarPresetUploader
         }
         static string PlatformName(UploadPlatform platform) { return platform == UploadPlatform.IOS ? "iOS" : platform.ToString(); }
     }
+
+    public sealed class PendingConfirmationWindow : EditorWindow
+    {
+        AvatarPresetSettings settings;
+        AvatarPresetUploaderWindow owner;
+        List<string> ids;
+        PendingAction action;
+        int enabled, disabled;
+        public void Initialize(AvatarPresetSettings source, List<string> targets, PendingAction pendingAction, AvatarPresetUploaderWindow parent)
+        {
+            settings = source; ids = targets; action = pendingAction; owner = parent;
+            foreach (var id in ids) { var row = settings.FindCombination(id); if (row == null) continue; bool value = action == PendingAction.Recommendations ? row.recommendedEnabled : action == PendingAction.EnableAll; if (value) enabled++; else disabled++; }
+            titleContent = new GUIContent("Confirm pending recommendations"); minSize = maxSize = new Vector2(360, action == PendingAction.Recommendations ? 205 : 230);
+        }
+        void OnGUI()
+        {
+            EditorGUILayout.LabelField("Confirm " + ids.Count + " pending combination(s)?", EditorStyles.boldLabel);
+            EditorGUILayout.Space(6); EditorGUILayout.LabelField("Result", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Enabled: " + enabled + "    Disabled: " + disabled);
+            EditorGUILayout.Space(5);
+            EditorGUILayout.HelpBox("Only matching Pending combinations are affected. Already-confirmed decisions will not change." + (action == PendingAction.Recommendations ? "" : " This action overrides each recommendation."), MessageType.Info);
+            GUILayout.FlexibleSpace(); EditorGUILayout.BeginHorizontal(); GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Cancel", GUILayout.Width(80))) Close();
+            if (GUILayout.Button("Confirm " + ids.Count, GUILayout.Width(100))) { owner.ApplyPendingSnapshot(ids, action); Close(); }
+            EditorGUILayout.EndHorizontal(); GUILayout.Space(4);
+        }
+    }
+
 }
