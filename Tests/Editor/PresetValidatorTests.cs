@@ -150,9 +150,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [Test]
         public void PendingBulkActionsOnlyChangePendingRowsInSuppliedScope()
         {
-            var pending = new CombinationRecord { decision = CombinationDecision.Pending, recommendedEnabled = false };
-            var confirmed = new CombinationRecord { decision = CombinationDecision.Enabled, recommendedEnabled = true };
-            var outsideFilteredScope = new CombinationRecord { decision = CombinationDecision.Pending, recommendedEnabled = true };
+            var pending = new CombinationRecord { wasPresent = true, decision = CombinationDecision.Pending, recommendedEnabled = false };
+            var confirmed = new CombinationRecord { wasPresent = true, decision = CombinationDecision.Enabled, recommendedEnabled = true };
+            var outsideFilteredScope = new CombinationRecord { wasPresent = true, decision = CombinationDecision.Pending, recommendedEnabled = true };
             DemoPipeline.ConfirmPending(new[] { pending, confirmed }, PendingAction.Recommendations);
             Assert.That(pending.decision, Is.EqualTo(CombinationDecision.Disabled));
             Assert.That(confirmed.decision, Is.EqualTo(CombinationDecision.Enabled));
@@ -164,6 +164,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [Test]
         public void OptionFiltersCombineIncludedOptionsAndExclusionsWithinGroups()
         {
+            settings.filterMode = CombinationFilterMode.FilterByOptions;
             settings.groups.Clear();
             var group = new FeatureGroup { id = "style", name = "Style", mode = GroupMode.MultipleAllowed, options = new List<PresetOption> { a, b } };
             var third = new PresetOption { id = "c", name = "Bright" }; group.options.Add(third); settings.groups.Add(group);
@@ -181,14 +182,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             settings.groupMatches.Add(new GroupMatchState { groupId = group.id, matchAll = true });
             Assert.That(CombinationFilterEngine.Filter(settings).Select(x => x.id), Is.EquivalentTo(new[] { "ab" }), "Match all requires both included options.");
             settings.optionFilters.Find(x => x.optionId == b.id).choice = FilterChoice.Ignore;
-            Assert.That(CombinationFilterEngine.Filter(settings).Select(x => x.id), Is.EquivalentTo(new[] { "ab", "ac" }), "Ignore is neutral and is not an include condition.");
+            Assert.That(CombinationFilterEngine.Filter(settings).Select(x => x.id), Is.EquivalentTo(new[] { "ab" }), "Ignore is neutral; the excluded option still rejects combinations containing it.");
             settings.optionFilters.Find(x => x.optionId == a.id).choice = FilterChoice.Ignore;
-            Assert.That(CombinationFilterEngine.Filter(settings).Select(x => x.id), Is.EquivalentTo(new[] { "ab", "ac", "none" }), "A group with exclusions alone applies only those exclusions.");
+            Assert.That(CombinationFilterEngine.Filter(settings).Select(x => x.id), Is.EquivalentTo(new[] { "ab", "none" }), "A group with exclusions alone applies only those exclusions.");
         }
 
         [Test]
         public void OptionGroupsAreAndedAndChooseOneAlwaysUsesAny()
         {
+            settings.filterMode = CombinationFilterMode.FilterByOptions;
             settings.groups.Clear(); settings.optionFilters.Clear(); settings.groupMatches.Clear();
             var left = new FeatureGroup { id = "left", mode = GroupMode.MultipleAllowed, options = new List<PresetOption> { a, b } };
             var rightOption = new PresetOption { id = "r", name = "Right" };
@@ -298,16 +300,19 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [Test]
         public void BulkPendingConfirmationUsesRecommendationsOrExplicitOverrideAndSkipsStaleRows()
         {
-            var recommendedOn = new CombinationRecord { decision = CombinationDecision.Pending, recommendedEnabled = true };
-            var recommendedOff = new CombinationRecord { decision = CombinationDecision.Pending, recommendedEnabled = false };
-            var stale = new CombinationRecord { decision = CombinationDecision.Enabled, recommendedEnabled = false };
-            var result = DemoPipeline.ConfirmPendingSnapshot(new[] { recommendedOn, recommendedOff, stale }, PendingAction.Recommendations);
+            var recommendedOn = new CombinationRecord { id = "on", wasPresent = true, decision = CombinationDecision.Pending, recommendedEnabled = true };
+            var recommendedOff = new CombinationRecord { id = "off", wasPresent = true, decision = CombinationDecision.Pending, recommendedEnabled = false };
+            var stale = new CombinationRecord { id = "confirmed", wasPresent = true, decision = CombinationDecision.Enabled, recommendedEnabled = false };
+            var inactivePending = new CombinationRecord { id = "inactive", wasPresent = false, decision = CombinationDecision.Pending, recommendedEnabled = true };
+            settings.combinations.AddRange(new[] { recommendedOn, recommendedOff, stale, inactivePending });
+            var result = DemoPipeline.ConfirmPendingSnapshot(settings, new[] { "on", "off", "confirmed", "inactive", "missing" }, PendingAction.Recommendations);
             Assert.That(recommendedOn.decision, Is.EqualTo(CombinationDecision.Enabled)); Assert.That(recommendedOff.decision, Is.EqualTo(CombinationDecision.Disabled));
-            Assert.That(result.enabled, Is.EqualTo(1)); Assert.That(result.disabled, Is.EqualTo(1)); Assert.That(result.skipped, Is.EqualTo(1));
-            var forced = new CombinationRecord { decision = CombinationDecision.Pending, recommendedEnabled = false };
+            Assert.That(stale.decision, Is.EqualTo(CombinationDecision.Enabled)); Assert.That(inactivePending.decision, Is.EqualTo(CombinationDecision.Pending));
+            Assert.That(result.enabled, Is.EqualTo(1)); Assert.That(result.disabled, Is.EqualTo(1)); Assert.That(result.skipped, Is.EqualTo(3), "Missing, inactive, and already-confirmed rows are skipped once each.");
+            var forced = new CombinationRecord { wasPresent = true, decision = CombinationDecision.Pending, recommendedEnabled = false };
             result = DemoPipeline.ConfirmPendingSnapshot(new[] { forced }, PendingAction.EnableAll);
             Assert.That(forced.decision, Is.EqualTo(CombinationDecision.Enabled)); Assert.That(result.enabled, Is.EqualTo(1));
-            var disabled = new CombinationRecord { decision = CombinationDecision.Pending, recommendedEnabled = true };
+            var disabled = new CombinationRecord { wasPresent = true, decision = CombinationDecision.Pending, recommendedEnabled = true };
             result = DemoPipeline.ConfirmPendingSnapshot(new[] { disabled }, PendingAction.DisableAll);
             Assert.That(disabled.decision, Is.EqualTo(CombinationDecision.Disabled)); Assert.That(result.disabled, Is.EqualTo(1));
         }

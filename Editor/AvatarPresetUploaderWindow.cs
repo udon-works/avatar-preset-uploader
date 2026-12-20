@@ -13,7 +13,7 @@ namespace UdonWorks.AvatarPresetUploader
         const string SettingsPath = "Assets/AvatarPresetUploader/AvatarPresetUploaderSettings.asset";
         AvatarPresetSettings settings;
         int tab;
-        Vector2 configureScroll, filterScroll, cardsScroll, errorScroll;
+        Vector2 configureScroll, filterScroll, pendingCardsScroll, regularCardsScroll, errorScroll;
         float tableScrollY;
         bool showRawLog, followActiveRows = true;
         readonly Dictionary<string, bool> showAllGroups = new Dictionary<string, bool>();
@@ -157,15 +157,33 @@ namespace UdonWorks.AvatarPresetUploader
                     for (int i = 0; i < g.options.Count && (expanded || i < limit); i++)
                     {
                         var o = g.options[i]; if (o == null || expanded && !string.IsNullOrEmpty(groupSearch[g.id]) && o.name.IndexOf(groupSearch[g.id], StringComparison.OrdinalIgnoreCase) < 0) continue;
-                        var state = GetOptionFilter(o.id); string label = state == FilterChoice.Exclude ? "[-] Excluded: " + o.name : state == FilterChoice.Include ? "[+] Include: " + o.name : "[ ] Ignore: " + o.name;
-                        if (GUILayout.Button(new GUIContent(label, "Cycle Include / Ignore / Exclude"), EditorStyles.miniButton)) SetOptionFilter(o.id, state == FilterChoice.Ignore ? FilterChoice.Include : state == FilterChoice.Include ? FilterChoice.Exclude : FilterChoice.Ignore);
+                        var state = GetOptionFilter(o.id);
+                        string mark = state == FilterChoice.Include ? "✓" : state == FilterChoice.Exclude ? "⊖" : "—";
+                        Color previousColor = GUI.color;
+                        if (state == FilterChoice.Exclude) GUI.color = previousColor * new Color(.7f, .7f, .7f, 1f);
+                        bool changed = GUILayout.Button(new GUIContent(mark + "   " + o.name, "Cycle Include → Exclude → Ignore"), EditorStyles.miniButton);
+                        var optionRect = GUILayoutUtility.GetLastRect();
+                        GUI.color = previousColor;
+                        if (state == FilterChoice.Exclude)
+                        {
+                            var style = EditorStyles.miniButton;
+                            float markWidth = style.CalcSize(new GUIContent(mark + "   ")).x;
+                            float textWidth = style.CalcSize(new GUIContent(o.name)).x;
+                            float x = Mathf.Min(optionRect.xMax - 2, optionRect.x + style.padding.left + markWidth);
+                            float width = Mathf.Max(0, Mathf.Min(textWidth, optionRect.xMax - x - style.padding.right));
+                            if (width > 0) EditorGUI.DrawRect(new Rect(x, optionRect.center.y, width, 1f), new Color(.55f, .55f, .55f, 1f));
+                        }
+                        if (changed) SetOptionFilter(o.id, state == FilterChoice.Ignore ? FilterChoice.Include : state == FilterChoice.Include ? FilterChoice.Exclude : FilterChoice.Ignore);
                     }
                     if (!expanded && g.options.Count > 5 && GUILayout.Button("Show all (" + g.options.Count + ")", EditorStyles.miniButton)) showAllGroups[g.id] = true;
-                    if (g.mode == GroupMode.MultipleAllowed)
-                    {
-                        settings.advancedMatchingExpanded = EditorGUILayout.Foldout(settings.advancedMatchingExpanded, "Advanced matching", true);
-                        if (settings.advancedMatchingExpanded) SetGroupMatchAll(g.id, EditorGUILayout.ToggleLeft("Match all included options", GetGroupMatchAll(g.id)));
-                    }
+                }
+                using (new EditorGUI.DisabledScope(settings.filterMode != CombinationFilterMode.FilterByOptions))
+                if (settings.groups.Any(g => g != null && g.mode == GroupMode.MultipleAllowed))
+                {
+                    settings.advancedMatchingExpanded = EditorGUILayout.Foldout(settings.advancedMatchingExpanded, "Advanced matching", true);
+                    if (settings.advancedMatchingExpanded)
+                        foreach (var group in settings.groups.Where(g => g != null && g.mode == GroupMode.MultipleAllowed))
+                            SetGroupMatchAll(group.id, EditorGUILayout.ToggleLeft(group.name + ": Match all included options", GetGroupMatchAll(group.id)));
                 }
                 DrawSharedFilters();
                 settings.advancedFiltersExpanded = EditorGUILayout.Foldout(settings.advancedFiltersExpanded, "Advanced filters", true);
@@ -202,18 +220,19 @@ namespace UdonWorks.AvatarPresetUploader
             if (pending.Count > 0)
             {
                 settings.pendingReviewExpanded = EditorGUILayout.Foldout(settings.pendingReviewExpanded, "Pending Review (" + pending.Count + ")", true, EditorStyles.foldoutHeader);
-                if (settings.pendingReviewExpanded) DrawCardGrid(pending);
+                if (settings.pendingReviewExpanded) DrawCardGrid(pending, ref pendingCardsScroll, "No pending combinations match these filters.");
             }
             settings.includePending = EditorGUILayout.ToggleLeft("Include pending in regular list", settings.includePending);
-            DrawCardGrid(regular); EditorGUILayout.EndVertical();
+            string emptyMessage = filtered.Count == 0 ? "No combinations match these filters." : "No confirmed combinations match these filters.";
+            DrawCardGrid(regular, ref regularCardsScroll, emptyMessage); EditorGUILayout.EndVertical();
         }
-        void DrawCardGrid(List<CombinationRecord> cards)
+        void DrawCardGrid(List<CombinationRecord> cards, ref Vector2 scroll, string emptyMessage)
         {
-            float viewportHeight = Mathf.Max(180, position.height - 280); cardsScroll = EditorGUILayout.BeginScrollView(cardsScroll, GUILayout.Height(viewportHeight));
+            float viewportHeight = Mathf.Max(180, position.height - 280); scroll = EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(viewportHeight));
             int columns = Mathf.Max(1, Mathf.FloorToInt((position.width - 280) / 174)); int rowCount = (cards.Count + columns - 1) / columns;
-            int firstRow = Mathf.Clamp(Mathf.FloorToInt(cardsScroll.y / 150), 0, rowCount); int lastRow = Mathf.Clamp(Mathf.CeilToInt((cardsScroll.y + viewportHeight) / 150), firstRow, rowCount); GUILayout.Space(firstRow * 150);
+            int firstRow = Mathf.Clamp(Mathf.FloorToInt(scroll.y / 150), 0, rowCount); int lastRow = Mathf.Clamp(Mathf.CeilToInt((scroll.y + viewportHeight) / 150), firstRow, rowCount); GUILayout.Space(firstRow * 150);
             for (int i = firstRow * columns; i < Math.Min(cards.Count, lastRow * columns); i += columns) { EditorGUILayout.BeginHorizontal(); for (int j = 0; j < columns && i + j < cards.Count; j++) DrawCard(cards[i + j]); EditorGUILayout.EndHorizontal(); }
-            if (cards.Count == 0) GUILayout.Label("No combinations match these filters.", EditorStyles.miniLabel); else GUILayout.Space(Mathf.Max(0, (rowCount - lastRow) * 150)); EditorGUILayout.EndScrollView();
+            if (cards.Count == 0) GUILayout.Label(emptyMessage, EditorStyles.miniLabel); else GUILayout.Space(Mathf.Max(0, (rowCount - lastRow) * 150)); EditorGUILayout.EndScrollView();
         }
         void DrawCard(CombinationRecord c)
         {
@@ -252,11 +271,11 @@ namespace UdonWorks.AvatarPresetUploader
         void Confirm(CombinationRecord c, bool value) { c.decision = value ? CombinationDecision.Enabled : CombinationDecision.Disabled; c.lastConfirmedEnabled = value; Save("Confirm combination"); }
         void PendingMenu(List<CombinationRecord> filtered, List<CombinationRecord> pending)
         {
-            bool all = CombinationFilterEngine.IsUnfiltered(settings, filtered); string scope = all ? "all recommendations" : "all filtered recommendations";
+            bool all = CombinationFilterEngine.IsUnfiltered(settings, filtered); string scope = all ? "all" : "all filtered";
             var m = new GenericMenu();
-            m.AddItem(new GUIContent("Confirm " + scope + " (" + pending.Count + ")"), false, () => OpenPendingConfirmation(pending, PendingAction.Recommendations));
-            m.AddItem(new GUIContent("Enable all filtered pending (" + pending.Count + ") (override recommendations)"), false, () => OpenPendingConfirmation(pending, PendingAction.EnableAll));
-            m.AddItem(new GUIContent("Disable all filtered pending (" + pending.Count + ") (override recommendations)"), false, () => OpenPendingConfirmation(pending, PendingAction.DisableAll)); m.ShowAsContext();
+            m.AddItem(new GUIContent("Confirm " + (all ? "all recommendations" : "all filtered recommendations") + " (" + pending.Count + ")"), false, () => OpenPendingConfirmation(pending, PendingAction.Recommendations));
+            m.AddItem(new GUIContent("Enable " + scope + " pending (" + pending.Count + ") (override recommendations)"), false, () => OpenPendingConfirmation(pending, PendingAction.EnableAll));
+            m.AddItem(new GUIContent("Disable " + scope + " pending (" + pending.Count + ") (override recommendations)"), false, () => OpenPendingConfirmation(pending, PendingAction.DisableAll)); m.ShowAsContext();
         }
         void OpenPendingConfirmation(List<CombinationRecord> rows, PendingAction action)
         {
@@ -264,7 +283,7 @@ namespace UdonWorks.AvatarPresetUploader
         }
         internal void ApplyPendingSnapshot(List<string> ids, PendingAction action)
         {
-            var records = ids.Select(settings.FindCombination).Where(x => x != null).ToList(); var result = DemoPipeline.ConfirmPendingSnapshot(records, action); result.skipped += ids.Count - records.Count;
+            var result = DemoPipeline.ConfirmPendingSnapshot(settings, ids, action);
             Save("Bulk confirm pending"); ShowNotification(new GUIContent(result.Applied + " confirmed (" + result.enabled + " Enabled, " + result.disabled + " Disabled)" + (result.skipped > 0 ? "; " + result.skipped + " skipped" : "")));
         }
         void EnabledMenu()
@@ -580,18 +599,26 @@ namespace UdonWorks.AvatarPresetUploader
         {
             settings = source; ids = targets; action = pendingAction; owner = parent;
             foreach (var id in ids) { var row = settings.FindCombination(id); if (row == null) continue; bool value = action == PendingAction.Recommendations ? row.recommendedEnabled : action == PendingAction.EnableAll; if (value) enabled++; else disabled++; }
-            titleContent = new GUIContent("Confirm pending recommendations"); minSize = maxSize = new Vector2(360, action == PendingAction.Recommendations ? 205 : 230);
+            string title = action == PendingAction.Recommendations ? "Confirm pending recommendations" : action == PendingAction.EnableAll ? "Enable all pending" : "Disable all pending";
+            titleContent = new GUIContent(title); minSize = maxSize = new Vector2(360, action == PendingAction.Recommendations ? 205 : 230);
         }
         void OnGUI()
         {
-            EditorGUILayout.LabelField("Confirm " + ids.Count + " pending combination(s)?", EditorStyles.boldLabel);
+            string operation = action == PendingAction.Recommendations ? "Confirm " + ids.Count + " pending combination(s)?" : action == PendingAction.EnableAll ? "Enable all " + ids.Count + " matching Pending combination(s)?" : "Disable all " + ids.Count + " matching Pending combination(s)?";
+            EditorGUILayout.LabelField(operation, EditorStyles.boldLabel);
             EditorGUILayout.Space(6); EditorGUILayout.LabelField("Result", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("Enabled: " + enabled + "    Disabled: " + disabled);
             EditorGUILayout.Space(5);
-            EditorGUILayout.HelpBox("Only matching Pending combinations are affected. Already-confirmed decisions will not change." + (action == PendingAction.Recommendations ? "" : " This action overrides each recommendation."), MessageType.Info);
+            string explanation = action == PendingAction.Recommendations
+                ? "Only matching Pending combinations are affected. Already-confirmed decisions will not change."
+                : action == PendingAction.EnableAll
+                    ? "Every matching Pending row will become Enabled, regardless of recommendation. Already-confirmed decisions will not change."
+                    : "Every matching Pending row will become Disabled, regardless of recommendation. Already-confirmed decisions will not change.";
+            EditorGUILayout.HelpBox(explanation, MessageType.Info);
             GUILayout.FlexibleSpace(); EditorGUILayout.BeginHorizontal(); GUILayout.FlexibleSpace();
             if (GUILayout.Button("Cancel", GUILayout.Width(80))) Close();
-            if (GUILayout.Button("Confirm " + ids.Count, GUILayout.Width(100))) { owner.ApplyPendingSnapshot(ids, action); Close(); }
+            string confirm = action == PendingAction.Recommendations ? "Confirm " + ids.Count : action == PendingAction.EnableAll ? "Enable " + ids.Count : "Disable " + ids.Count;
+            if (GUILayout.Button(confirm, GUILayout.Width(100))) { owner.ApplyPendingSnapshot(ids, action); Close(); }
             EditorGUILayout.EndHorizontal(); GUILayout.Space(4);
         }
     }

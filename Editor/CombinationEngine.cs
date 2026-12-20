@@ -222,7 +222,7 @@ namespace UdonWorks.AvatarPresetUploader
         public static PendingConfirmationResult ConfirmPending(IEnumerable<CombinationRecord> combinations, PendingAction action)
         {
             var result = new PendingConfirmationResult();
-            foreach (var combination in combinations.Where(x => x.decision == CombinationDecision.Pending))
+            foreach (var combination in combinations.Where(x => x.wasPresent && x.decision == CombinationDecision.Pending))
             {
                 bool enabled = action == PendingAction.Recommendations ? combination.recommendedEnabled : action == PendingAction.EnableAll;
                 combination.decision = enabled ? CombinationDecision.Enabled : CombinationDecision.Disabled;
@@ -235,9 +235,18 @@ namespace UdonWorks.AvatarPresetUploader
         public static PendingConfirmationResult ConfirmPendingSnapshot(IEnumerable<CombinationRecord> targetSnapshot, PendingAction action)
         {
             var snapshot = targetSnapshot.ToList();
-            int eligible = snapshot.Count(x => x.decision == CombinationDecision.Pending);
+            int eligible = snapshot.Count(x => x.wasPresent && x.decision == CombinationDecision.Pending);
             var result = ConfirmPending(snapshot, action);
             result.skipped = snapshot.Count - eligible;
+            return result;
+        }
+
+        public static PendingConfirmationResult ConfirmPendingSnapshot(AvatarPresetSettings settings, IEnumerable<string> targetIds, PendingAction action)
+        {
+            var ids = targetIds.Distinct(StringComparer.Ordinal).ToList();
+            var records = ids.Select(settings.FindCombination).Where(x => x != null).ToList();
+            var result = ConfirmPendingSnapshot(records, action);
+            result.skipped += ids.Count - records.Count;
             return result;
         }
 
