@@ -324,12 +324,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(removedOptionCombination.wasPresent, Is.False);
                 Undo.PerformUndo();
                 CombinationEngine.Reconcile(settings);
-                Assert.That(choices.options, Does.Contain(b));
+                CollectionAssert.Contains(choices.options, b);
                 Assert.That(settings.FindCombination(combinationId).wasPresent, Is.True);
                 Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
                 Undo.PerformRedo();
                 CombinationEngine.Reconcile(settings);
-                Assert.That(choices.options, Does.Not.Contain(b));
+                CollectionAssert.DoesNotContain(choices.options, b);
                 Assert.That(settings.FindCombination(combinationId).wasPresent, Is.False);
                 Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
             }
