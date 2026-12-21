@@ -456,10 +456,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public void UnsavedSceneReferencesRemainSessionOnlyUndoAndPromoteAfterSceneSave()
         {
             var previousSetup = EditorSceneManager.GetSceneManagerSetup();
+            Scene scene = default(Scene);
             string scenePath = AssetDatabase.GenerateUniqueAssetPath("Assets/__APU_TransientReference.unity");
+            Exception testFailure = null;
             try
             {
-                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 var sceneObject = new GameObject("Session-only target");
                 SceneManager.MoveGameObjectToScene(sceneObject, scene);
                 a.targetIds.Add("");
@@ -498,11 +500,44 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(settings.HasTransientAvatarRoot, Is.False);
                 Assert.That(settings.HasTransientOptionTarget(promotedOption, 0), Is.False);
             }
+            catch (Exception exception)
+            {
+                testFailure = exception;
+                throw;
+            }
             finally
             {
-                Undo.ClearAll();
-                EditorSceneManager.RestoreSceneManagerSetup(previousSetup);
-                AssetDatabase.DeleteAsset(scenePath);
+                Exception cleanupFailure = null;
+                Action<Action> cleanup = operation =>
+                {
+                    try { operation(); }
+                    catch (Exception exception)
+                    {
+                        cleanupFailure = cleanupFailure == null
+                            ? exception
+                            : new AggregateException(cleanupFailure, exception);
+                    }
+                };
+
+                cleanup(() => Undo.ClearAll());
+                cleanup(() =>
+                {
+                    if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
+                });
+                cleanup(() => AssetDatabase.DeleteAsset(scenePath));
+                cleanup(() =>
+                {
+                    if (previousSetup.Any(setup => setup.isLoaded))
+                        EditorSceneManager.RestoreSceneManagerSetup(previousSetup);
+                    else
+                        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                });
+
+                if (cleanupFailure != null)
+                {
+                    if (testFailure == null) throw cleanupFailure;
+                    Debug.LogException(cleanupFailure);
+                }
             }
         }
 
