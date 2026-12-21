@@ -275,7 +275,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
                 ConfigureEditorActions.Commit(settings, "Change selection mode", () => choices.mode = GroupMode.MultipleAllowed);
                 Assert.That(settings.FindCombination(stableId).wasPresent, Is.True);
-                var disappearing = settings.combinations.Single(x => x.optionIds.Contains(a.id) && x.optionIds.Contains(b.id));
+                var disappearing = settings.combinations.Single(x => x.optionIds.Count == 2 && x.optionIds.Contains(a.id) && x.optionIds.Contains(b.id));
                 disappearing.nameOverride = "Historic pair";
                 string disappearingId = disappearing.id;
                 string disappearingBlueprint = disappearing.blueprintId;
@@ -324,12 +324,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(removedOptionCombination.wasPresent, Is.False);
                 Undo.PerformUndo();
                 CombinationEngine.Reconcile(settings);
-                CollectionAssert.Contains(choices.options, b);
+                Assert.That(choices.options.Any(x => x.id == b.id), Is.True);
                 Assert.That(settings.FindCombination(combinationId).wasPresent, Is.True);
                 Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
                 Undo.PerformRedo();
                 CombinationEngine.Reconcile(settings);
-                CollectionAssert.DoesNotContain(choices.options, b);
+                Assert.That(choices.options.Any(x => x.id == b.id), Is.False);
                 Assert.That(settings.FindCombination(combinationId).wasPresent, Is.False);
                 Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
             }
