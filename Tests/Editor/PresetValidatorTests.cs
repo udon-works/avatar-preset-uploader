@@ -457,48 +457,56 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         {
             var previousSetup = EditorSceneManager.GetSceneManagerSetup();
             Scene scene = default(Scene);
+            AvatarPresetSettings localSettings = null;
+            PresetOption localOption = null;
             string scenePath = AssetDatabase.GenerateUniqueAssetPath("Assets/__APU_TransientReference.unity");
             Exception testFailure = null;
             try
             {
                 scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                localSettings = ScriptableObject.CreateInstance<AvatarPresetSettings>();
+                var localGroup = new FeatureGroup { name = "Session-only references", mode = GroupMode.ChooseOne };
+                localOption = new PresetOption { name = "Session-only target" };
+                localOption.targetIds.Add("");
+                localGroup.options.Add(localOption);
+                localSettings.groups.Add(localGroup);
+
                 var sceneObject = new GameObject("Session-only target");
                 SceneManager.MoveGameObjectToScene(sceneObject, scene);
-                a.targetIds.Add("");
-                string optionId = a.id;
+                string optionId = localOption.id;
                 Undo.ClearAll();
 
-                ConfigureEditorActions.Commit(settings, "Set session-only references", () =>
+                ConfigureEditorActions.Commit(localSettings, "Set session-only references", () =>
                 {
-                    Assert.That(settings.SetAvatarRoot(sceneObject, out _), Is.True);
-                    Assert.That(settings.SetOptionTarget(a, 0, sceneObject, out _), Is.True);
+                    Assert.That(localSettings.SetAvatarRoot(sceneObject, out _), Is.True);
+                    Assert.That(localSettings.SetOptionTarget(localOption, 0, sceneObject, out _), Is.True);
                 });
                 Undo.FlushUndoRecordObjects();
-                Assert.That(settings.avatarRootId, Is.Empty, "Unsaved scene references must not be serialized as GlobalObjectIds.");
-                Assert.That(a.targetIds[0], Is.Empty);
-                Assert.That(settings.AvatarRoot, Is.SameAs(sceneObject));
-                Assert.That(settings.GetOptionTarget(a, 0), Is.SameAs(sceneObject));
-                Assert.That(settings.HasTransientAvatarRoot, Is.True);
-                Assert.That(settings.HasTransientOptionTarget(a, 0), Is.True);
+                Assert.That(localSettings.avatarRootId, Is.Empty, "Unsaved scene references must not be serialized as GlobalObjectIds.");
+                Assert.That(localOption.targetIds[0], Is.Empty);
+                Assert.That(localSettings.AvatarRoot, Is.SameAs(sceneObject));
+                Assert.That(localSettings.GetOptionTarget(localOption, 0), Is.SameAs(sceneObject));
+                Assert.That(localSettings.HasTransientAvatarRoot, Is.True);
+                Assert.That(localSettings.HasTransientOptionTarget(localOption, 0), Is.True);
 
                 Undo.PerformUndo();
-                Assert.That(settings.AvatarRoot, Is.Null);
-                Assert.That(settings.GetOptionTarget(a, 0), Is.Null);
+                Assert.That(localSettings.AvatarRoot, Is.Null);
+                Assert.That(localSettings.GetOptionTarget(localOption, 0), Is.Null);
                 Undo.PerformRedo();
-                Assert.That(settings.AvatarRoot, Is.SameAs(sceneObject));
-                Assert.That(settings.GetOptionTarget(a, 0), Is.SameAs(sceneObject));
+                Assert.That(localSettings.AvatarRoot, Is.SameAs(sceneObject));
+                Assert.That(localSettings.GetOptionTarget(localOption, 0), Is.SameAs(sceneObject));
 
                 Assert.That(EditorSceneManager.SaveScene(scene, scenePath), Is.True);
-                Assert.That(settings.HasPromotableSceneReferences(scene), Is.True);
-                Undo.RecordObject(settings, "Promote saved scene references");
-                Assert.That(settings.PromoteSceneReferences(scene), Is.True);
-                var promotedOption = settings.FindOption(optionId);
-                Assert.That(settings.avatarRootId, Is.Not.Empty);
+                Assert.That(localSettings.HasPromotableSceneReferences(scene), Is.True);
+                Undo.RecordObject(localSettings, "Promote saved scene references");
+                Assert.That(localSettings.PromoteSceneReferences(scene), Is.True);
+                var promotedOption = localSettings.FindOption(optionId);
+                Assert.That(localSettings.avatarRootId, Is.Not.Empty);
                 Assert.That(promotedOption.targetIds[0], Is.Not.Empty);
-                Assert.That(settings.AvatarRoot, Is.SameAs(sceneObject));
-                Assert.That(settings.GetOptionTarget(promotedOption, 0), Is.SameAs(sceneObject));
-                Assert.That(settings.HasTransientAvatarRoot, Is.False);
-                Assert.That(settings.HasTransientOptionTarget(promotedOption, 0), Is.False);
+                Assert.That(localSettings.AvatarRoot, Is.SameAs(sceneObject));
+                Assert.That(localSettings.GetOptionTarget(promotedOption, 0), Is.SameAs(sceneObject));
+                Assert.That(localSettings.HasTransientAvatarRoot, Is.False);
+                Assert.That(localSettings.HasTransientOptionTarget(promotedOption, 0), Is.False);
             }
             catch (Exception exception)
             {
@@ -525,6 +533,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                     if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
                 });
                 cleanup(() => AssetDatabase.DeleteAsset(scenePath));
+                cleanup(() =>
+                {
+                    if (localSettings != null) Object.DestroyImmediate(localSettings);
+                });
                 cleanup(() =>
                 {
                     if (previousSetup.Any(setup => setup.isLoaded))
