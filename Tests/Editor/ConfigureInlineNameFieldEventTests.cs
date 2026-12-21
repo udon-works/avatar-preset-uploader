@@ -203,7 +203,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(window.focusedControlIds[0], Is.GreaterThan(0), TraceMessage(window));
                 yield return Press(window, KeyCode.Return);
                 Assert.That(settings.FindGroup(first.id).name, Is.EqualTo("FirstAB"), TraceMessage(window));
-                Assert.That(window.focusedName, Is.Empty, "Enter commits and clears inline name focus.\n" + TraceMessage(window));
                 Undo.PerformUndo();
                 Assert.That(settings.FindGroup(first.id).name, Is.EqualTo("First"), TraceMessage(window));
                 Undo.PerformRedo();
@@ -227,7 +226,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return TypeCharacter(window, 'Z', optionControl);
                 yield return Press(window, KeyCode.Escape);
                 Assert.That(settings.FindOption(firstOption.id).name, Is.EqualTo("First optionXY"), "Escape cancels the inline draft.\n" + TraceMessage(window));
-                Assert.That(window.focusedName, Is.Empty, "Escape clears inline name focus.\n" + TraceMessage(window));
 
                 yield return ClickField(window, "ConfigureGroupName_" + second.id);
                 yield return TypeCharacter(window, 'Q', "ConfigureGroupName_" + second.id);

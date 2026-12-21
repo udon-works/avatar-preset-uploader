@@ -33,11 +33,6 @@ namespace UdonWorks.AvatarPresetUploader
                 // Let DelayedTextField's normal focus-out command commit its current edit.
                 GUI.FocusControl(null);
             }
-            else if (current.rawType == EventType.KeyDown &&
-                (current.keyCode == KeyCode.Return || current.keyCode == KeyCode.KeypadEnter || current.keyCode == KeyCode.Escape))
-            {
-                GUI.FocusControl(null);
-            }
         }
     }
 }
