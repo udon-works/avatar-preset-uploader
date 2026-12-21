@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditorInternal;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
@@ -21,8 +22,14 @@ namespace UdonWorks.AvatarPresetUploader
         readonly HashSet<string> collapsedConfigureGroups = new HashSet<string>();
         readonly HashSet<string> collapsedConfigureOptions = new HashSet<string>();
         readonly List<Rect> drawnCardRects = new List<Rect>();
-        Vector2 configureDragStart;
-        bool configureDragStarted;
+        // ReorderableList mutates its IList before its reorder callback; these views keep that mutation outside the Undo-managed model.
+        ReorderableList configureGroupList;
+        List<FeatureGroup> configureGroupView;
+        readonly Dictionary<string, ReorderableList> configureOptionLists = new Dictionary<string, ReorderableList>();
+        readonly Dictionary<string, List<PresetOption>> configureOptionViews = new Dictionary<string, List<PresetOption>>();
+        Action queuedConfigureChange;
+        Action queuedConfigureAfterChange;
+        string queuedConfigureLabel;
         readonly CombinationThumbnailCache thumbnails = new CombinationThumbnailCache();
         CombinationPreviewStage previewStage;
         Stage previousStage;
@@ -39,7 +46,7 @@ namespace UdonWorks.AvatarPresetUploader
 
         [MenuItem("Tools/Udon Works/Avatar Preset Uploader")]
         public static void Open() { var w = GetWindow<AvatarPresetUploaderWindow>(); w.titleContent = new GUIContent("Avatar Preset Uploader"); w.minSize = new Vector2(620, 440); }
-        void OnEnable() { titleContent = new GUIContent("Avatar Preset Uploader"); settings = LoadOrCreate(); CombinationEngine.Reconcile(settings); RefreshPendingPresentation(); Resume(); lastTick = EditorApplication.timeSinceStartup; EditorApplication.update += Tick; Undo.undoRedoPerformed += OnUndoRedo; }
+        void OnEnable() { titleContent = new GUIContent("Avatar Preset Uploader"); settings = LoadOrCreate(); CombinationEngine.Reconcile(settings); RefreshConfigureListViews(); RefreshPendingPresentation(); Resume(); lastTick = EditorApplication.timeSinceStartup; EditorApplication.update += Tick; Undo.undoRedoPerformed += OnUndoRedo; }
         void OnDisable() { EditorApplication.update -= Tick; Undo.undoRedoPerformed -= OnUndoRedo; ClosePreview(); thumbnails.Dispose(); SaveNow(); }
 
         void OnUndoRedo()
@@ -47,6 +54,7 @@ namespace UdonWorks.AvatarPresetUploader
             if (!settings) return;
             CombinationEngine.Reconcile(settings);
             CombinationEngine.SyncObsoleteUploads(settings);
+            RefreshConfigureListViews();
             EditorUtility.SetDirty(settings);
             ScheduleSave();
             Repaint();
@@ -103,94 +111,16 @@ namespace UdonWorks.AvatarPresetUploader
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.LabelField("Feature Groups", EditorStyles.boldLabel);
             if (GUILayout.Button("+ Group", EditorStyles.miniButton, GUILayout.Width(60)))
+            {
                 CommitConfiguration("Add group", () => settings.groups.Add(new FeatureGroup()));
+                RefreshConfigureListViews();
+            }
             EditorGUILayout.EndHorizontal();
 
-            for (int gi = 0; gi < settings.groups.Count; gi++)
-            {
-                var g = settings.groups[gi];
-                EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-                EditorGUILayout.BeginHorizontal();
-                bool groupOpen = !collapsedConfigureGroups.Contains(g.id);
-                Rect groupFoldoutRect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight, GUILayout.Width(14));
-                bool groupNext = EditorGUI.Foldout(groupFoldoutRect, groupOpen, GUIContent.none, true);
-                if (groupNext != groupOpen) { if (groupNext) collapsedConfigureGroups.Remove(g.id); else collapsedConfigureGroups.Add(g.id); }
-                DrawConfigureDragHandle("groups", g.id, gi, settings.groups);
-                if (groupNameFieldStyle == null)
-                    groupNameFieldStyle = new GUIStyle(EditorStyles.textField) { fontStyle = FontStyle.Bold };
-                string groupName = EditorGUILayout.DelayedTextField(g.name, groupNameFieldStyle, GUILayout.ExpandWidth(true));
-                if (!string.Equals(groupName, g.name, StringComparison.Ordinal))
-                    CommitConfiguration("Rename group", () => g.name = groupName);
-                int nextMode = EditorGUILayout.Popup((int)g.mode, GroupModeOptions, GUILayout.MinWidth(118), GUILayout.MaxWidth(190));
-                if (nextMode != (int)g.mode)
-                    CommitConfiguration("Change group selection mode", () => g.mode = (GroupMode)nextMode);
-                if (GUILayout.Button(new GUIContent("−", "Remove group"), EditorStyles.miniButton, GUILayout.Width(22)))
-                {
-                    CommitConfiguration("Remove group", () => settings.groups.Remove(g));
-                    collapsedConfigureGroups.Remove(g.id);
-                    collapsedConfigureOptions.RemoveWhere(id => g.options.Any(option => option.id == id));
-                    EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break;
-                }
-                EditorGUILayout.EndHorizontal();
-                if (!groupNext) { EditorGUILayout.EndVertical(); continue; }
-                for (int oi = 0; oi < g.options.Count; oi++)
-                {
-                    var o = g.options[oi];
-                    EditorGUILayout.BeginHorizontal();
-                    GUILayout.Space(24);
-                    EditorGUILayout.BeginVertical();
-                    EditorGUILayout.BeginHorizontal();
-                    bool optionOpen = !collapsedConfigureOptions.Contains(o.id);
-                    Rect optionFoldoutRect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight, GUILayout.Width(14));
-                    bool optionNext = EditorGUI.Foldout(optionFoldoutRect, optionOpen, GUIContent.none, true);
-                    if (optionNext != optionOpen) { if (optionNext) collapsedConfigureOptions.Remove(o.id); else collapsedConfigureOptions.Add(o.id); }
-                    DrawConfigureDragHandle("options:" + g.id, o.id, oi, g.options);
-                    string optionName = EditorGUILayout.DelayedTextField(o.name, GUILayout.ExpandWidth(true));
-                    if (!string.Equals(optionName, o.name, StringComparison.Ordinal))
-                        CommitConfiguration("Rename option", () => o.name = optionName);
-                    EditorGUILayout.LabelField(o.targetIds.Count + (o.targetIds.Count == 1 ? " target" : " targets"), EditorStyles.miniLabel, GUILayout.Width(58));
-                    if (GUILayout.Button(new GUIContent("−", "Remove option"), EditorStyles.miniButton, GUILayout.Width(22)))
-                    {
-                        CommitConfiguration("Remove option", () => g.options.Remove(o));
-                        collapsedConfigureOptions.Remove(o.id);
-                        EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); EditorGUILayout.EndHorizontal(); break;
-                    }
-                    EditorGUILayout.EndHorizontal();
-                    if (optionNext)
-                    {
-                        for (int ti = 0; ti < o.targetIds.Count; ti++)
-                        {
-                            int targetIndex = ti;
-                            var before = AvatarPresetSettings.Resolve(o.targetIds[targetIndex]);
-                            EditorGUILayout.BeginHorizontal();
-                            GUILayout.Space(20);
-                            var after = (GameObject)EditorGUILayout.ObjectField(before, typeof(GameObject), true);
-                            if (after != before)
-                                CommitConfiguration("Set option target", () => o.targetIds[targetIndex] = AvatarPresetSettings.GetObjectId(after));
-                            if (GUILayout.Button(new GUIContent("−", "Remove target"), EditorStyles.miniButton, GUILayout.Width(22)))
-                            {
-                                CommitConfiguration("Remove target", () => o.targetIds.RemoveAt(targetIndex));
-                                EditorGUILayout.EndHorizontal();
-                                break;
-                            }
-                            EditorGUILayout.EndHorizontal();
-                        }
-                        EditorGUILayout.BeginHorizontal();
-                        GUILayout.Space(20);
-                        if (GUILayout.Button("+ Target", EditorStyles.miniButton, GUILayout.Width(68)))
-                            CommitConfiguration("Add target", () => o.targetIds.Add(""));
-                        EditorGUILayout.EndHorizontal();
-                    }
-                    EditorGUILayout.EndVertical();
-                    EditorGUILayout.EndHorizontal();
-                }
-                EditorGUILayout.BeginHorizontal();
-                GUILayout.Space(24);
-                if (GUILayout.Button("+ Option", EditorStyles.miniButton, GUILayout.Width(68)))
-                    CommitConfiguration("Add option", () => g.options.Add(new PresetOption()));
-                EditorGUILayout.EndHorizontal();
-                EditorGUILayout.EndVertical();
-            }
+            EnsureConfigureLists();
+            Rect groupListRect = GUILayoutUtility.GetRect(10, configureGroupList.GetHeight(), GUILayout.ExpandWidth(true));
+            configureGroupList.DoList(groupListRect);
+            ApplyQueuedConfigureChange();
             EditorGUILayout.Space(8);
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.LabelField("Mutual Exclusions", EditorStyles.boldLabel);
@@ -227,6 +157,232 @@ namespace UdonWorks.AvatarPresetUploader
 
         static string GroupModeLabel(GroupMode mode) { return GroupModeOptions[Mathf.Clamp((int)mode, 0, GroupModeOptions.Length - 1)].text; }
 
+        void EnsureConfigureLists()
+        {
+            if (configureGroupList == null)
+            {
+                configureGroupView = new List<FeatureGroup>();
+                configureGroupList = CreateGroupList(configureGroupView);
+                RefreshConfigureListViews();
+            }
+        }
+
+        void RefreshConfigureListViews()
+        {
+            if (settings == null) return;
+            if (configureGroupList == null)
+            {
+                configureGroupView = new List<FeatureGroup>();
+                configureGroupList = CreateGroupList(configureGroupView);
+            }
+            configureGroupView.Clear();
+            configureGroupView.AddRange(settings.groups);
+            configureGroupList.list = configureGroupView;
+
+            var liveGroupIds = new HashSet<string>(settings.groups.Select(group => group.id));
+            foreach (string staleId in configureOptionLists.Keys.Where(id => !liveGroupIds.Contains(id)).ToArray())
+            {
+                configureOptionLists.Remove(staleId);
+                configureOptionViews.Remove(staleId);
+            }
+            foreach (var group in settings.groups)
+            {
+                ReorderableList list;
+                List<PresetOption> view;
+                if (!configureOptionLists.TryGetValue(group.id, out list))
+                {
+                    view = new List<PresetOption>();
+                    list = CreateOptionList(group.id, view);
+                    configureOptionViews.Add(group.id, view);
+                    configureOptionLists.Add(group.id, list);
+                }
+                else
+                {
+                    view = configureOptionViews[group.id];
+                }
+                view.Clear();
+                view.AddRange(group.options);
+                list.list = view;
+            }
+        }
+
+        ReorderableList CreateGroupList(List<FeatureGroup> view)
+        {
+            var list = new ReorderableList(view, typeof(FeatureGroup), true, false, false, false);
+            list.headerHeight = 3;
+            list.footerHeight = 0;
+            list.showDefaultBackground = false;
+            list.elementHeightCallback = GroupElementHeight;
+            list.drawElementBackgroundCallback = (rect, index, active, focused) => { };
+            list.drawNoneElementCallback = rect => { };
+            list.drawElementCallback = DrawGroupElement;
+            list.onReorderCallbackWithDetails = (reordered, oldIndex, newIndex) =>
+            {
+                if (oldIndex != newIndex)
+                    CommitConfiguration("Reorder group", () => ConfigureEditorActions.Move(settings.groups, oldIndex, newIndex));
+            };
+            return list;
+        }
+
+        ReorderableList CreateOptionList(string groupId, List<PresetOption> view)
+        {
+            var list = new ReorderableList(view, typeof(PresetOption), true, false, false, false);
+            list.headerHeight = 3;
+            list.footerHeight = 0;
+            list.showDefaultBackground = false;
+            list.elementHeightCallback = index =>
+            {
+                if (index < 0 || index >= view.Count) return EditorGUIUtility.singleLineHeight;
+                var option = view[index];
+                return ConfigureListLayout.OptionHeight(EditorGUIUtility.singleLineHeight, EditorGUIUtility.standardVerticalSpacing,
+                    option.targetIds.Count, !collapsedConfigureOptions.Contains(option.id));
+            };
+            list.drawElementBackgroundCallback = (rect, index, active, focused) => { };
+            list.drawElementCallback = (rect, index, active, focused) => DrawOptionElement(groupId, view, rect, index);
+            list.onReorderCallbackWithDetails = (reordered, oldIndex, newIndex) =>
+            {
+                var group = settings.FindGroup(groupId);
+                if (group != null && oldIndex != newIndex)
+                    CommitConfiguration("Reorder option", () => ConfigureEditorActions.Move(group.options, oldIndex, newIndex));
+            };
+            return list;
+        }
+
+        float GroupElementHeight(int index)
+        {
+            if (configureGroupView == null || index < 0 || index >= configureGroupView.Count) return EditorGUIUtility.singleLineHeight;
+            var group = configureGroupView[index];
+            bool expanded = !collapsedConfigureGroups.Contains(group.id);
+            float optionsHeight = expanded ? configureOptionLists[group.id].GetHeight() : 0f;
+            return ConfigureListLayout.GroupHeight(EditorGUIUtility.singleLineHeight, EditorGUIUtility.standardVerticalSpacing,
+                optionsHeight, expanded) + ConfigureListLayout.GroupInterItemGap;
+        }
+
+        void DrawGroupElement(Rect rect, int index, bool active, bool focused)
+        {
+            if (index < 0 || index >= configureGroupView.Count) return;
+            var group = configureGroupView[index];
+            float line = EditorGUIUtility.singleLineHeight;
+            float spacing = EditorGUIUtility.standardVerticalSpacing;
+            bool expanded = !collapsedConfigureGroups.Contains(group.id);
+            var optionsList = configureOptionLists[group.id];
+            float optionsHeight = expanded ? optionsList.GetHeight() : 0f;
+            float contentHeight = ConfigureListLayout.GroupHeight(line, spacing, optionsHeight, expanded);
+            var box = new Rect(rect.x, rect.y, rect.width, contentHeight);
+            if (Event.current.type == EventType.Repaint) GUI.Box(box, GUIContent.none, EditorStyles.helpBox);
+
+            float x = box.x + 6;
+            float y = box.y + ConfigureListLayout.GroupVerticalInset;
+            bool nextExpanded = EditorGUI.Foldout(new Rect(x, y, 14, line), expanded, GUIContent.none, true);
+            if (nextExpanded != expanded)
+            {
+                if (nextExpanded) collapsedConfigureGroups.Remove(group.id); else collapsedConfigureGroups.Add(group.id);
+                GUI.changed = true;
+            }
+            x += 17;
+            if (groupNameFieldStyle == null)
+                groupNameFieldStyle = new GUIStyle(EditorStyles.textField) { fontStyle = FontStyle.Bold };
+            float removeWidth = 22;
+            float modeWidth = Mathf.Clamp(box.width * .31f, 112f, 190f);
+            var removeRect = new Rect(box.xMax - 6 - removeWidth, y, removeWidth, line);
+            var modeRect = new Rect(removeRect.x - spacing - modeWidth, y, modeWidth, line);
+            var nameRect = new Rect(x, y, Mathf.Max(60, modeRect.x - spacing - x), line);
+            string name = EditorGUI.DelayedTextField(nameRect, group.name, groupNameFieldStyle);
+            if (!string.Equals(name, group.name, StringComparison.Ordinal))
+                CommitConfiguration("Rename group", () => group.name = name);
+            int nextMode = EditorGUI.Popup(modeRect, (int)group.mode, GroupModeOptions);
+            if (nextMode != (int)group.mode)
+                CommitConfiguration("Change group selection mode", () => group.mode = (GroupMode)nextMode);
+            if (GUI.Button(removeRect, new GUIContent("−", "Remove group"), EditorStyles.miniButton))
+                QueueConfigureChange("Remove group", () => settings.groups.Remove(group), () =>
+                {
+                    collapsedConfigureGroups.Remove(group.id);
+                    collapsedConfigureOptions.RemoveWhere(id => group.options.Any(option => option.id == id));
+                });
+            if (!expanded) return;
+
+            float optionsX = box.x + 12;
+            float optionsY = y + line + spacing;
+            var optionsRect = new Rect(optionsX, optionsY, box.xMax - 6 - optionsX, optionsHeight);
+            optionsList.DoList(optionsRect);
+
+            float addX = optionsX + ReorderableList.Defaults.dragHandleWidth + 17;
+            var addOptionRect = new Rect(addX, optionsRect.yMax + spacing,
+                Mathf.Min(68, Mathf.Max(52, optionsRect.width - (addX - optionsX))), line);
+            if (GUI.Button(addOptionRect, "+ Option", EditorStyles.miniButton))
+                QueueConfigureChange("Add option", () => group.options.Add(new PresetOption()));
+        }
+
+        void DrawOptionElement(string groupId, List<PresetOption> view, Rect rect, int index)
+        {
+            if (index < 0 || index >= view.Count) return;
+            var option = view[index];
+            float line = EditorGUIUtility.singleLineHeight;
+            float spacing = EditorGUIUtility.standardVerticalSpacing;
+            bool expanded = !collapsedConfigureOptions.Contains(option.id);
+            float x = rect.x;
+            float y = rect.y;
+            bool nextExpanded = EditorGUI.Foldout(new Rect(x, y, 14, line), expanded, GUIContent.none, true);
+            if (nextExpanded != expanded)
+            {
+                if (nextExpanded) collapsedConfigureOptions.Remove(option.id); else collapsedConfigureOptions.Add(option.id);
+                GUI.changed = true;
+            }
+            x += 17;
+            float removeWidth = 22;
+            var removeRect = new Rect(rect.xMax - removeWidth, y, removeWidth, line);
+            var targetCountRect = new Rect(removeRect.x - spacing - 58, y, 58, line);
+            var nameRect = new Rect(x, y, Mathf.Max(60, targetCountRect.x - spacing - x), line);
+            string name = EditorGUI.DelayedTextField(nameRect, option.name);
+            if (!string.Equals(name, option.name, StringComparison.Ordinal))
+                CommitConfiguration("Rename option", () => option.name = name);
+            EditorGUI.LabelField(targetCountRect, option.targetIds.Count + (option.targetIds.Count == 1 ? " target" : " targets"), EditorStyles.miniLabel);
+            if (GUI.Button(removeRect, new GUIContent("−", "Remove option"), EditorStyles.miniButton))
+                QueueConfigureChange("Remove option", () => settings.FindGroup(groupId).options.Remove(option), () => collapsedConfigureOptions.Remove(option.id));
+            if (!expanded) return;
+
+            float targetIndent = 36f;
+            for (int targetIndex = 0; targetIndex < option.targetIds.Count; targetIndex++)
+            {
+                int capturedTargetIndex = targetIndex;
+                float targetY = y + line + spacing + targetIndex * (line + spacing);
+                var targetRect = new Rect(rect.x + targetIndent, targetY, Mathf.Max(40, rect.width - targetIndent - removeWidth - spacing), line);
+                var removeTargetRect = new Rect(rect.xMax - removeWidth, targetY, removeWidth, line);
+                GameObject before = AvatarPresetSettings.Resolve(option.targetIds[targetIndex]);
+                var after = (GameObject)EditorGUI.ObjectField(targetRect, before, typeof(GameObject), true);
+                if (after != before)
+                    CommitConfiguration("Set option target", () => option.targetIds[capturedTargetIndex] = AvatarPresetSettings.GetObjectId(after));
+                if (GUI.Button(removeTargetRect, new GUIContent("−", "Remove target"), EditorStyles.miniButton))
+                    QueueConfigureChange("Remove target", () => option.targetIds.RemoveAt(capturedTargetIndex));
+            }
+            float addTargetY = y + line + spacing + option.targetIds.Count * (line + spacing);
+            var addTargetRect = new Rect(rect.x + targetIndent, addTargetY, 68, line);
+            if (GUI.Button(addTargetRect, "+ Target", EditorStyles.miniButton))
+                QueueConfigureChange("Add target", () => option.targetIds.Add(""));
+        }
+
+        void QueueConfigureChange(string label, Action change, Action afterChange = null)
+        {
+            // Apply structural edits after both nested lists have finished iterating their current views.
+            queuedConfigureLabel = label;
+            queuedConfigureChange = change;
+            queuedConfigureAfterChange = afterChange;
+        }
+
+        void ApplyQueuedConfigureChange()
+        {
+            if (queuedConfigureChange == null) return;
+            Action change = queuedConfigureChange;
+            Action afterChange = queuedConfigureAfterChange;
+            string label = queuedConfigureLabel;
+            queuedConfigureChange = null;
+            queuedConfigureAfterChange = null;
+            queuedConfigureLabel = null;
+            CommitConfiguration(label, change);
+            if (afterChange != null) afterChange();
+            RefreshConfigureListViews();
+        }
+
         void CommitConfiguration(string label, Action change)
         {
             ConfigureEditorActions.Commit(settings, label, change);
@@ -234,60 +390,6 @@ namespace UdonWorks.AvatarPresetUploader
             Repaint();
         }
 
-        void DrawConfigureDragHandle<T>(string listKey, string id, int index, List<T> items) where T : class
-        {
-            Rect rect = GUILayoutUtility.GetRect(16, EditorGUIUtility.singleLineHeight, GUILayout.Width(16));
-            GUI.Label(rect, new GUIContent("⋮", "Drag to reorder"), EditorStyles.centeredGreyMiniLabel);
-            int controlId = GUIUtility.GetControlID(FocusType.Passive, rect);
-            Event current = Event.current;
-            if (current.type == EventType.MouseDown && current.button == 0 && rect.Contains(current.mousePosition))
-            {
-                configureDragStart = current.mousePosition;
-                configureDragStarted = false;
-                GUIUtility.hotControl = controlId;
-                current.Use();
-            }
-            else if (current.type == EventType.MouseDrag && GUIUtility.hotControl == controlId)
-            {
-                if (!configureDragStarted && (current.mousePosition - configureDragStart).sqrMagnitude > 16f)
-                {
-                    DragAndDrop.PrepareStartDrag();
-                    DragAndDrop.SetGenericData("AvatarPresetUploader.Configure." + listKey, id);
-                    DragAndDrop.StartDrag("Reorder feature");
-                    configureDragStarted = true;
-                    GUIUtility.hotControl = 0;
-                }
-                current.Use();
-            }
-            else if (current.type == EventType.MouseUp && GUIUtility.hotControl == controlId)
-            {
-                GUIUtility.hotControl = 0;
-                current.Use();
-            }
-
-            string payloadKey = "AvatarPresetUploader.Configure." + listKey;
-            string sourceId = DragAndDrop.GetGenericData(payloadKey) as string;
-            if (string.IsNullOrEmpty(sourceId) || (current.type != EventType.DragUpdated && current.type != EventType.DragPerform)) return;
-            DragAndDrop.visualMode = DragAndDropVisualMode.Move;
-            if (current.type == EventType.DragPerform)
-            {
-                int sourceIndex = items.FindIndex(item => GetConfigureItemId(item) == sourceId);
-                if (sourceIndex >= 0 && sourceIndex != index)
-                    CommitConfiguration("Reorder feature", () => ConfigureEditorActions.Move(items, sourceIndex, index));
-                DragAndDrop.AcceptDrag();
-                DragAndDrop.SetGenericData(payloadKey, null);
-                configureDragStarted = false;
-            }
-            current.Use();
-        }
-
-        static string GetConfigureItemId<T>(T item) where T : class
-        {
-            var group = item as FeatureGroup;
-            if (group != null) return group.id;
-            var option = item as PresetOption;
-            return option == null ? null : option.id;
-        }
         void DrawCombinations(float top)
         {
             RefreshPendingPresentation();

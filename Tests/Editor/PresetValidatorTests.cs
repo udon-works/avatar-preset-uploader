@@ -337,6 +337,82 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
+        public void ConfigureReorderingCanBeUndoneAndRedoneWithoutChangingStableIdentity()
+        {
+            var accessory = new FeatureGroup { name = "Accessory", options = new List<PresetOption> { new PresetOption { name = "Hat" } } };
+            settings.groups.Add(accessory);
+            CombinationEngine.Reconcile(settings);
+            var stable = settings.combinations.Single(x => x.optionIds.SequenceEqual(new[] { a.id }));
+            stable.decision = CombinationDecision.Enabled;
+            stable.lastConfirmedEnabled = true;
+            stable.nameOverride = "Stable avatar";
+            string combinationId = stable.id;
+            string blueprintId = stable.blueprintId;
+            string styleId = choices.id;
+            string accessoryId = accessory.id;
+            Undo.ClearAll();
+            try
+            {
+                var optionView = new List<PresetOption>(choices.options);
+                ConfigureEditorActions.Move(optionView, 0, 1);
+                Assert.That(choices.options.Select(option => option.id), Is.EqualTo(new[] { a.id, b.id }),
+                    "The ReorderableList view can move before the settings model is committed.");
+                Undo.IncrementCurrentGroup();
+                ConfigureEditorActions.Commit(settings, "Reorder options", () => ConfigureEditorActions.Move(choices.options, 0, 1));
+                Undo.FlushUndoRecordObjects();
+                Assert.That(choices.options.Select(option => option.id), Is.EqualTo(new[] { b.id, a.id }));
+                var groupView = new List<FeatureGroup>(settings.groups);
+                ConfigureEditorActions.Move(groupView, 0, 1);
+                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { styleId, accessoryId }),
+                    "The group view can move before the settings model is committed.");
+                Undo.IncrementCurrentGroup();
+                ConfigureEditorActions.Commit(settings, "Reorder groups", () => ConfigureEditorActions.Move(settings.groups, 0, 1));
+                Undo.FlushUndoRecordObjects();
+                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { accessoryId, styleId }));
+
+                Undo.PerformUndo();
+                CombinationEngine.Reconcile(settings);
+                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { styleId, accessoryId }));
+                Undo.PerformUndo();
+                CombinationEngine.Reconcile(settings);
+                Assert.That(settings.FindGroup(styleId).options.Select(option => option.id), Is.EqualTo(new[] { a.id, b.id }));
+                Assert.That(settings.FindCombination(combinationId).decision, Is.EqualTo(CombinationDecision.Enabled));
+                Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
+                Assert.That(settings.FindCombination(combinationId).nameOverride, Is.EqualTo("Stable avatar"));
+
+                Undo.PerformRedo();
+                CombinationEngine.Reconcile(settings);
+                Assert.That(settings.FindGroup(styleId).options.Select(option => option.id), Is.EqualTo(new[] { b.id, a.id }));
+                Undo.PerformRedo();
+                CombinationEngine.Reconcile(settings);
+                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { accessoryId, styleId }));
+                Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
+                Assert.That(DemoPipeline.HasWork(settings), Is.False);
+            }
+            finally { Undo.ClearAll(); }
+        }
+
+        [Test]
+        public void ConfigureNestedListHeightsTrackFoldoutsAndTargetRows()
+        {
+            const float line = 18f;
+            const float spacing = 2f;
+            float collapsedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, false);
+            float expandedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, true);
+            Assert.That(collapsedOption, Is.EqualTo(line));
+            Assert.That(expandedOption, Is.EqualTo(line + spacing + 3 * (line + spacing) + line + spacing));
+            Assert.That(expandedOption, Is.GreaterThan(collapsedOption));
+            float oneTargetOption = ConfigureListLayout.OptionHeight(line, spacing, 1, true);
+            Assert.That(expandedOption - oneTargetOption, Is.EqualTo(2 * (line + spacing)));
+
+            float collapsedGroup = ConfigureListLayout.GroupHeight(line, spacing, expandedOption, false);
+            float expandedGroup = ConfigureListLayout.GroupHeight(line, spacing, expandedOption, true);
+            Assert.That(collapsedGroup, Is.EqualTo(line + ConfigureListLayout.GroupVerticalInset * 2f));
+            Assert.That(expandedGroup, Is.EqualTo(line + spacing + expandedOption + spacing + line + ConfigureListLayout.GroupVerticalInset * 2f));
+            Assert.That(expandedGroup, Is.GreaterThan(collapsedGroup));
+        }
+
+        [Test]
         public void PendingRecommendationCanChangeWithoutConfirmingAndBulkUsesCurrentValue()
         {
             var pending = new CombinationRecord { id = "editable-recommendation", wasPresent = true, decision = CombinationDecision.Pending, recommendedEnabled = true };
