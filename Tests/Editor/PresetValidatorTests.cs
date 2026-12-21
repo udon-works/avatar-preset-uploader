@@ -429,7 +429,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             GameObject prefabSource = null;
             try
             {
-                var sceneObject = scene.GetRootGameObjects().First();
+                var sceneObject = new GameObject("Saved scene reference test");
+                SceneManager.MoveGameObjectToScene(sceneObject, scene);
+                Assert.That(EditorSceneManager.SaveScene(scene), Is.True);
                 string sceneId = AvatarPresetSettings.GetObjectId(sceneObject);
                 Assert.That(sceneId, Is.Not.Empty);
                 Assert.That(AvatarPresetSettings.Resolve(sceneId) == sceneObject, Is.True);
@@ -453,15 +455,17 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [Test]
         public void UnsavedSceneReferencesRemainSessionOnlyUndoAndPromoteAfterSceneSave()
         {
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            var previousSetup = EditorSceneManager.GetSceneManagerSetup();
             string scenePath = AssetDatabase.GenerateUniqueAssetPath("Assets/__APU_TransientReference.unity");
-            var sceneObject = new GameObject("Session-only target");
-            SceneManager.MoveGameObjectToScene(sceneObject, scene);
-            a.targetIds.Add("");
-            string optionId = a.id;
-            Undo.ClearAll();
             try
             {
+                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                var sceneObject = new GameObject("Session-only target");
+                SceneManager.MoveGameObjectToScene(sceneObject, scene);
+                a.targetIds.Add("");
+                string optionId = a.id;
+                Undo.ClearAll();
+
                 ConfigureEditorActions.Commit(settings, "Set session-only references", () =>
                 {
                     Assert.That(settings.SetAvatarRoot(sceneObject, out _), Is.True);
@@ -497,7 +501,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             finally
             {
                 Undo.ClearAll();
-                if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
+                EditorSceneManager.RestoreSceneManagerSetup(previousSetup);
                 AssetDatabase.DeleteAsset(scenePath);
             }
         }
