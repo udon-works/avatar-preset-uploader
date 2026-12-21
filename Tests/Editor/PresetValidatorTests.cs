@@ -255,6 +255,88 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
+        public void ConfigureCommitsPreserveIdentityHistoryAndNeverStartPipelineWork()
+        {
+            CombinationEngine.Reconcile(settings);
+            var stable = settings.combinations.Single(x => x.optionIds.SequenceEqual(new[] { a.id }));
+            stable.decision = CombinationDecision.Enabled;
+            stable.lastConfirmedEnabled = true;
+            stable.nameOverride = "Stable custom name";
+            string stableId = stable.id;
+            string stableBlueprint = stable.blueprintId;
+            Undo.ClearAll();
+            try
+            {
+                var extra = new PresetOption { name = "Bright" };
+                ConfigureEditorActions.Commit(settings, "Add option", () => choices.options.Add(extra));
+                Assert.That(settings.FindCombination(stableId).decision, Is.EqualTo(CombinationDecision.Enabled));
+                Assert.That(settings.FindCombination(stableId).blueprintId, Is.EqualTo(stableBlueprint));
+                Assert.That(settings.FindCombination(stableId).nameOverride, Is.EqualTo("Stable custom name"));
+
+                ConfigureEditorActions.Commit(settings, "Change selection mode", () => choices.mode = GroupMode.MultipleAllowed);
+                Assert.That(settings.FindCombination(stableId).wasPresent, Is.True);
+                var disappearing = settings.combinations.Single(x => x.optionIds.Contains(a.id) && x.optionIds.Contains(b.id));
+                disappearing.nameOverride = "Historic pair";
+                string disappearingId = disappearing.id;
+                string disappearingBlueprint = disappearing.blueprintId;
+                ConfigureEditorActions.Commit(settings, "Add exclusion", () => settings.rules.Add(new ExclusionRule { firstOptionId = a.id, secondOptionId = b.id }));
+                Assert.That(settings.FindCombination(CombinationEngine.CanonicalId(new[] { a.id, b.id })).wasPresent, Is.False);
+                Assert.That(settings.FindCombination(disappearingId).historicalName, Is.EqualTo("Historic pair"));
+                Assert.That(settings.FindCombination(disappearingId).blueprintId, Is.EqualTo(disappearingBlueprint));
+
+                ConfigureEditorActions.Commit(settings, "Rename option", () => b.name = "Formal wear");
+                Assert.That(settings.DisplayName(settings.FindCombination(disappearingId)), Is.EqualTo("Historic pair"), "Disappeared combinations retain their historical name.");
+                ConfigureEditorActions.Commit(settings, "Reorder option", () => ConfigureEditorActions.Move(choices.options, 0, 2));
+                Assert.That(choices.options[2].id, Is.EqualTo(a.id));
+                ConfigureEditorActions.Commit(settings, "Reorder option", () => ConfigureEditorActions.Move(choices.options, 2, 0));
+
+                var addedGroup = new FeatureGroup { name = "Accessory", options = new List<PresetOption> { new PresetOption { name = "Hat" } } };
+                ConfigureEditorActions.Commit(settings, "Add group", () => settings.groups.Add(addedGroup));
+                ConfigureEditorActions.Commit(settings, "Reorder group", () => ConfigureEditorActions.Move(settings.groups, 1, 0));
+                Assert.That(settings.groups[0].id, Is.EqualTo(addedGroup.id));
+                ConfigureEditorActions.Commit(settings, "Remove group", () => settings.groups.Remove(addedGroup));
+                Assert.That(settings.FindGroup(addedGroup.id), Is.Null);
+
+                var target = new GameObject("Configure test target");
+                try
+                {
+                    ConfigureEditorActions.Commit(settings, "Set target", () => a.targetIds.Add(AvatarPresetSettings.GetObjectId(target)));
+                    Assert.That(settings.FindOption(a.id).targetIds, Does.Contain(AvatarPresetSettings.GetObjectId(target)));
+                    Assert.That(DemoPipeline.HasWork(settings), Is.False);
+                }
+                finally { Object.DestroyImmediate(target); }
+            }
+            finally { Undo.ClearAll(); }
+        }
+
+        [Test]
+        public void ConfigureRemovalCanBeUndoneAndRedoneWithoutLosingBlueprintIdentity()
+        {
+            CombinationEngine.Reconcile(settings);
+            var removedOptionCombination = settings.combinations.Single(x => x.optionIds.SequenceEqual(new[] { b.id }));
+            string combinationId = removedOptionCombination.id;
+            string blueprintId = removedOptionCombination.blueprintId;
+            Undo.ClearAll();
+            try
+            {
+                ConfigureEditorActions.Commit(settings, "Remove option", () => choices.options.Remove(b));
+                Undo.FlushUndoRecordObjects();
+                Assert.That(removedOptionCombination.wasPresent, Is.False);
+                Undo.PerformUndo();
+                CombinationEngine.Reconcile(settings);
+                Assert.That(choices.options, Does.Contain(b));
+                Assert.That(settings.FindCombination(combinationId).wasPresent, Is.True);
+                Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
+                Undo.PerformRedo();
+                CombinationEngine.Reconcile(settings);
+                Assert.That(choices.options, Does.Not.Contain(b));
+                Assert.That(settings.FindCombination(combinationId).wasPresent, Is.False);
+                Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
+            }
+            finally { Undo.ClearAll(); }
+        }
+
+        [Test]
         public void PendingRecommendationCanChangeWithoutConfirmingAndBulkUsesCurrentValue()
         {
             var pending = new CombinationRecord { id = "editable-recommendation", wasPresent = true, decision = CombinationDecision.Pending, recommendedEnabled = true };

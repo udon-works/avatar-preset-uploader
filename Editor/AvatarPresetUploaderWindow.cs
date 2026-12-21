@@ -21,6 +21,8 @@ namespace UdonWorks.AvatarPresetUploader
         readonly HashSet<string> collapsedConfigureGroups = new HashSet<string>();
         readonly HashSet<string> collapsedConfigureOptions = new HashSet<string>();
         readonly List<Rect> drawnCardRects = new List<Rect>();
+        Vector2 configureDragStart;
+        bool configureDragStarted;
         readonly CombinationThumbnailCache thumbnails = new CombinationThumbnailCache();
         CombinationPreviewStage previewStage;
         Stage previousStage;
@@ -30,9 +32,19 @@ namespace UdonWorks.AvatarPresetUploader
         static readonly UploadPlatform[] Platforms = AvatarPresetSettings.AllPlatforms;
 
         [MenuItem("Tools/Udon Works/Avatar Preset Uploader")]
-        public static void Open() { var w = GetWindow<AvatarPresetUploaderWindow>(); w.titleContent = new GUIContent("Avatar Presets"); w.minSize = new Vector2(620, 440); }
-        void OnEnable() { settings = LoadOrCreate(); CombinationEngine.Reconcile(settings); RefreshPendingPresentation(); Resume(); lastTick = EditorApplication.timeSinceStartup; EditorApplication.update += Tick; }
-        void OnDisable() { EditorApplication.update -= Tick; ClosePreview(); thumbnails.Dispose(); SaveNow(); }
+        public static void Open() { var w = GetWindow<AvatarPresetUploaderWindow>(); w.titleContent = new GUIContent("Avatar Preset Uploader"); w.minSize = new Vector2(620, 440); }
+        void OnEnable() { titleContent = new GUIContent("Avatar Preset Uploader"); settings = LoadOrCreate(); CombinationEngine.Reconcile(settings); RefreshPendingPresentation(); Resume(); lastTick = EditorApplication.timeSinceStartup; EditorApplication.update += Tick; Undo.undoRedoPerformed += OnUndoRedo; }
+        void OnDisable() { EditorApplication.update -= Tick; Undo.undoRedoPerformed -= OnUndoRedo; ClosePreview(); thumbnails.Dispose(); SaveNow(); }
+
+        void OnUndoRedo()
+        {
+            if (!settings) return;
+            CombinationEngine.Reconcile(settings);
+            CombinationEngine.SyncObsoleteUploads(settings);
+            EditorUtility.SetDirty(settings);
+            ScheduleSave();
+            Repaint();
+        }
 
         static AvatarPresetSettings LoadOrCreate()
         {
@@ -59,84 +71,210 @@ namespace UdonWorks.AvatarPresetUploader
         void OnGUI()
         {
             if (!settings) settings = LoadOrCreate();
-            string beforeConfiguration = ContentConfigurationKey();
-            var oldTab = tab; GUILayout.Space(5); GUILayout.Label("Avatar Preset Uploader / INTERACTIVE PROTOTYPE", EditorStyles.largeLabel);
-            EditorGUILayout.HelpBox("DEMO ONLY · Build, upload, preview, error and deletion flows are simulated. No SDK or network calls.", MessageType.Info);
+            var oldTab = tab; GUILayout.Space(5); GUILayout.Label("Avatar Preset Uploader", EditorStyles.largeLabel);
+            EditorGUILayout.HelpBox("Prototype — no actual uploads.", MessageType.Info);
             int pendingCount = settings.combinations.Count(x => x.wasPresent && x.decision == CombinationDecision.Pending);
             TabLabels[1] = "2. Combinations" + (pendingCount > 0 ? " (" + pendingCount + ")" : "");
             tab = GUILayout.Toolbar(tab, TabLabels, GUILayout.Height(26)); if (oldTab != tab && tab != 1) ClosePreview();
             float contentTop = GUILayoutUtility.GetLastRect().yMax + 4;
-            EditorGUI.BeginChangeCheck();
-            if (tab == 0) DrawConfigure(); else if (tab == 1) DrawCombinations(contentTop); else DrawPublish(contentTop);
-            if (EditorGUI.EndChangeCheck()) { CombinationEngine.SyncObsoleteUploads(settings); EditorUtility.SetDirty(settings); ScheduleSave(); }
-            if (!string.Equals(beforeConfiguration, ContentConfigurationKey(), StringComparison.Ordinal))
+            if (tab == 0) DrawConfigure();
+            else
             {
-                thumbnails.Invalidate(); DemoPipeline.MarkConfigurationChanged(settings);
-                EditorUtility.SetDirty(settings); ScheduleSave();
+                EditorGUI.BeginChangeCheck();
+                if (tab == 1) DrawCombinations(contentTop); else DrawPublish(contentTop);
+                if (EditorGUI.EndChangeCheck()) { CombinationEngine.SyncObsoleteUploads(settings); EditorUtility.SetDirty(settings); ScheduleSave(); }
             }
-        }
-        string ContentConfigurationKey()
-        {
-            var groups = settings.groups.OrderBy(x => x.id, StringComparer.Ordinal).Select(g => g.id + ":" + g.mode + ":" +
-                string.Join(",", g.options.OrderBy(o => o.id, StringComparer.Ordinal).Select(o => o.id + "[" + string.Join(";", o.targetIds.OrderBy(t => t, StringComparer.Ordinal).ToArray()) + "]").ToArray()));
-            var rules = settings.rules.Select(r => r.firstOptionId + "/" + r.secondOptionId).OrderBy(x => x, StringComparer.Ordinal);
-            return AvatarPresetSettings.GetObjectId(settings.AvatarRoot) + "|" + string.Join("|", groups.ToArray()) + "|" + string.Join("|", rules.ToArray());
         }
 
         void DrawConfigure()
         {
             configureScroll = EditorGUILayout.BeginScrollView(configureScroll);
-            EditorGUILayout.LabelField("Source and registered features", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("One source avatar or prefab. Registered options contribute target objects; unregistered objects remain untouched.", MessageType.None);
-            var src = (GameObject)EditorGUILayout.ObjectField("Source avatar / prefab", settings.AvatarRoot, typeof(GameObject), true);
-            if (src != settings.AvatarRoot) { settings.avatarRootId = AvatarPresetSettings.GetObjectId(src); Save("Set source"); }
+            var source = (GameObject)EditorGUILayout.ObjectField("Source Avatar", settings.AvatarRoot, typeof(GameObject), true);
+            if (source != settings.AvatarRoot)
+                CommitConfiguration("Set source avatar", () => settings.avatarRootId = AvatarPresetSettings.GetObjectId(source));
+
+            EditorGUILayout.Space(5);
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.LabelField("Feature Groups", EditorStyles.boldLabel);
+            if (GUILayout.Button("Add Group", EditorStyles.miniButton, GUILayout.Width(76)))
+                CommitConfiguration("Add group", () => settings.groups.Add(new FeatureGroup()));
+            EditorGUILayout.EndHorizontal();
+
             for (int gi = 0; gi < settings.groups.Count; gi++)
             {
-                var g = settings.groups[gi]; EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal();
+                var g = settings.groups[gi];
+                EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+                EditorGUILayout.BeginHorizontal();
                 bool groupOpen = !collapsedConfigureGroups.Contains(g.id);
                 Rect groupFoldoutRect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight, GUILayout.Width(14));
                 bool groupNext = EditorGUI.Foldout(groupFoldoutRect, groupOpen, GUIContent.none, true);
                 if (groupNext != groupOpen) { if (groupNext) collapsedConfigureGroups.Remove(g.id); else collapsedConfigureGroups.Add(g.id); }
-                g.name = EditorGUILayout.TextField("Group", g.name); g.mode = (GroupMode)EditorGUILayout.EnumPopup(g.mode, GUILayout.Width(150));
-                if (GUILayout.Button("↑", GUILayout.Width(26)) && gi > 0) { settings.groups.RemoveAt(gi); settings.groups.Insert(gi - 1, g); Save("Move group up"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
-                if (GUILayout.Button("↓", GUILayout.Width(26)) && gi < settings.groups.Count - 1) { settings.groups.RemoveAt(gi); settings.groups.Insert(gi + 1, g); Save("Move group down"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
-                if (GUILayout.Button("Remove", GUILayout.Width(62))) { var oldNames = CombinationEngine.CaptureHistoricalNames(settings); settings.groups.RemoveAt(gi); CombinationEngine.Reconcile(settings); CombinationEngine.RestoreHistoricalNames(settings, oldNames); Save("Remove group"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
+                DrawConfigureDragHandle("groups", g.id, gi, settings.groups);
+                string groupName = EditorGUILayout.DelayedTextField(g.name, GUILayout.ExpandWidth(true));
+                if (!string.Equals(groupName, g.name, StringComparison.Ordinal))
+                    CommitConfiguration("Rename group", () => g.name = groupName);
+                int nextMode = EditorGUILayout.Popup((int)g.mode, GroupModeLabels, GUILayout.MinWidth(155), GUILayout.MaxWidth(220));
+                if (nextMode != (int)g.mode)
+                    CommitConfiguration("Change group selection mode", () => g.mode = (GroupMode)nextMode);
+                if (GUILayout.Button("+ Option", EditorStyles.miniButton, GUILayout.Width(60)))
+                    CommitConfiguration("Add option", () => g.options.Add(new PresetOption()));
+                if (GUILayout.Button(new GUIContent("−", "Remove group"), EditorStyles.miniButton, GUILayout.Width(22)))
+                {
+                    CommitConfiguration("Remove group", () => settings.groups.Remove(g));
+                    collapsedConfigureGroups.Remove(g.id);
+                    collapsedConfigureOptions.RemoveWhere(id => g.options.Any(option => option.id == id));
+                    EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break;
+                }
                 EditorGUILayout.EndHorizontal();
                 if (!groupNext) { EditorGUILayout.EndVertical(); continue; }
                 for (int oi = 0; oi < g.options.Count; oi++)
                 {
-                    var o = g.options[oi]; EditorGUILayout.BeginHorizontal(); GUILayout.Space(18); EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal();
+                    var o = g.options[oi];
+                    EditorGUILayout.BeginHorizontal();
+                    GUILayout.Space(18);
+                    EditorGUILayout.BeginVertical();
+                    EditorGUILayout.BeginHorizontal();
                     bool optionOpen = !collapsedConfigureOptions.Contains(o.id);
                     Rect optionFoldoutRect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight, GUILayout.Width(14));
                     bool optionNext = EditorGUI.Foldout(optionFoldoutRect, optionOpen, GUIContent.none, true);
                     if (optionNext != optionOpen) { if (optionNext) collapsedConfigureOptions.Remove(o.id); else collapsedConfigureOptions.Add(o.id); }
-                    o.name = EditorGUILayout.TextField("Option", o.name);
-                    if (GUILayout.Button("Remove", GUILayout.Width(62))) { var oldNames = CombinationEngine.CaptureHistoricalNames(settings); g.options.RemoveAt(oi); CombinationEngine.Reconcile(settings); CombinationEngine.RestoreHistoricalNames(settings, oldNames); Save("Remove option"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); EditorGUILayout.EndHorizontal(); break; }
+                    DrawConfigureDragHandle("options:" + g.id, o.id, oi, g.options);
+                    string optionName = EditorGUILayout.DelayedTextField(o.name, GUILayout.ExpandWidth(true));
+                    if (!string.Equals(optionName, o.name, StringComparison.Ordinal))
+                        CommitConfiguration("Rename option", () => o.name = optionName);
+                    EditorGUILayout.LabelField(o.targetIds.Count + (o.targetIds.Count == 1 ? " target" : " targets"), EditorStyles.miniLabel, GUILayout.Width(58));
+                    if (GUILayout.Button(new GUIContent("−", "Remove option"), EditorStyles.miniButton, GUILayout.Width(22)))
+                    {
+                        CommitConfiguration("Remove option", () => g.options.Remove(o));
+                        collapsedConfigureOptions.Remove(o.id);
+                        EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); EditorGUILayout.EndHorizontal(); break;
+                    }
                     EditorGUILayout.EndHorizontal();
                     if (optionNext)
                     {
-                        for (int ti = 0; ti < o.targetIds.Count; ti++) { var before = AvatarPresetSettings.Resolve(o.targetIds[ti]); var after = (GameObject)EditorGUILayout.ObjectField("Target", before, typeof(GameObject), true); if (after != before) { o.targetIds[ti] = AvatarPresetSettings.GetObjectId(after); Save("Set option target"); } }
-                        if (GUILayout.Button("Add target")) { o.targetIds.Add(""); Save("Add target"); }
+                        for (int ti = 0; ti < o.targetIds.Count; ti++)
+                        {
+                            int targetIndex = ti;
+                            var before = AvatarPresetSettings.Resolve(o.targetIds[targetIndex]);
+                            EditorGUILayout.BeginHorizontal();
+                            GUILayout.Space(16);
+                            var after = (GameObject)EditorGUILayout.ObjectField(before, typeof(GameObject), true);
+                            if (after != before)
+                                CommitConfiguration("Set option target", () => o.targetIds[targetIndex] = AvatarPresetSettings.GetObjectId(after));
+                            if (GUILayout.Button(new GUIContent("−", "Remove target"), EditorStyles.miniButton, GUILayout.Width(22)))
+                            {
+                                CommitConfiguration("Remove target", () => o.targetIds.RemoveAt(targetIndex));
+                                EditorGUILayout.EndHorizontal();
+                                break;
+                            }
+                            EditorGUILayout.EndHorizontal();
+                        }
+                        EditorGUILayout.BeginHorizontal();
+                        GUILayout.Space(16);
+                        if (GUILayout.Button("+ Target", EditorStyles.miniButton, GUILayout.Width(68)))
+                            CommitConfiguration("Add target", () => o.targetIds.Add(""));
+                        EditorGUILayout.EndHorizontal();
                     }
-                    EditorGUILayout.EndVertical(); EditorGUILayout.EndHorizontal();
+                    EditorGUILayout.EndVertical();
+                    EditorGUILayout.EndHorizontal();
                 }
-                if (GUILayout.Button("Add option")) { g.options.Add(new PresetOption()); Save("Add option"); } EditorGUILayout.EndVertical();
+                EditorGUILayout.EndVertical();
             }
-            if (GUILayout.Button("Add feature group")) { settings.groups.Add(new FeatureGroup()); Save("Add group"); }
-            EditorGUILayout.Space(8); EditorGUILayout.LabelField("Mutual exclusions", EditorStyles.boldLabel);
+            EditorGUILayout.Space(8);
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.LabelField("Mutual Exclusions", EditorStyles.boldLabel);
+            using (new EditorGUI.DisabledScope(settings.groups.Sum(group => group.options.Count) < 2))
+            {
+                if (GUILayout.Button("Add Rule", EditorStyles.miniButton, GUILayout.Width(68)))
+                {
+                    var options = settings.groups.SelectMany(group => group.options).ToList();
+                    CommitConfiguration("Add exclusion", () => settings.rules.Add(new ExclusionRule { name = "New exclusion", firstOptionId = options[0].id, secondOptionId = options[1].id }));
+                }
+            }
+            EditorGUILayout.EndHorizontal();
             var labels = new List<string> { "(Choose option)" }; var ids = new List<string> { "" };
             foreach (var g in settings.groups) foreach (var o in g.options) { labels.Add(g.name + " / " + o.name); ids.Add(o.id); }
             for (int i = 0; i < settings.rules.Count; i++)
             {
-                var r = settings.rules[i]; EditorGUILayout.BeginHorizontal(EditorStyles.helpBox); r.name = EditorGUILayout.TextField(r.name);
-                int a = Mathf.Max(0, ids.IndexOf(r.firstOptionId)), b = Mathf.Max(0, ids.IndexOf(r.secondOptionId)); a = EditorGUILayout.Popup(a, labels.ToArray()); b = EditorGUILayout.Popup(b, labels.ToArray());
-                if (a > 0) r.firstOptionId = ids[a]; if (b > 0) r.secondOptionId = ids[b];
-                if (GUILayout.Button("×", GUILayout.Width(25))) { settings.rules.RemoveAt(i); CombinationEngine.Reconcile(settings); Save("Remove exclusion"); EditorGUILayout.EndHorizontal(); break; }
+                var rule = settings.rules[i]; EditorGUILayout.BeginHorizontal();
+                int first = Mathf.Max(0, ids.IndexOf(rule.firstOptionId)), second = Mathf.Max(0, ids.IndexOf(rule.secondOptionId));
+                int nextFirst = EditorGUILayout.Popup(first, labels.ToArray());
+                int nextSecond = EditorGUILayout.Popup(second, labels.ToArray());
+                if (nextFirst != first || nextSecond != second)
+                    CommitConfiguration("Change exclusion", () => { rule.firstOptionId = ids[nextFirst]; rule.secondOptionId = ids[nextSecond]; });
+                if (GUILayout.Button(new GUIContent("−", "Remove exclusion"), EditorStyles.miniButton, GUILayout.Width(22)))
+                {
+                    CommitConfiguration("Remove exclusion", () => settings.rules.Remove(rule));
+                    EditorGUILayout.EndHorizontal(); break;
+                }
                 EditorGUILayout.EndHorizontal();
             }
-            using (new EditorGUI.DisabledScope(ids.Count < 3)) if (GUILayout.Button("Add mutual exclusion")) { settings.rules.Add(new ExclusionRule { name = "New exclusion", firstOptionId = ids[1], secondOptionId = ids[2] }); CombinationEngine.Reconcile(settings); Save("Add exclusion"); }
-            if (GUILayout.Button("Apply group changes and regenerate")) { CombinationEngine.Reconcile(settings); Save("Regenerate combinations"); }
             EditorGUILayout.EndScrollView();
+        }
+
+        static readonly string[] GroupModeLabels = { "Single Selection (zero or one)", "Multiple Selection (zero or more)" };
+        static string GroupModeLabel(GroupMode mode) { return GroupModeLabels[Mathf.Clamp((int)mode, 0, GroupModeLabels.Length - 1)]; }
+
+        void CommitConfiguration(string label, Action change)
+        {
+            ConfigureEditorActions.Commit(settings, label, change);
+            ScheduleSave();
+            Repaint();
+        }
+
+        void DrawConfigureDragHandle<T>(string listKey, string id, int index, List<T> items) where T : class
+        {
+            Rect rect = GUILayoutUtility.GetRect(16, EditorGUIUtility.singleLineHeight, GUILayout.Width(16));
+            GUI.Label(rect, new GUIContent("⋮", "Drag to reorder"), EditorStyles.centeredGreyMiniLabel);
+            int controlId = GUIUtility.GetControlID(FocusType.Passive, rect);
+            Event current = Event.current;
+            if (current.type == EventType.MouseDown && current.button == 0 && rect.Contains(current.mousePosition))
+            {
+                configureDragStart = current.mousePosition;
+                configureDragStarted = false;
+                GUIUtility.hotControl = controlId;
+                current.Use();
+            }
+            else if (current.type == EventType.MouseDrag && GUIUtility.hotControl == controlId)
+            {
+                if (!configureDragStarted && (current.mousePosition - configureDragStart).sqrMagnitude > 16f)
+                {
+                    DragAndDrop.PrepareStartDrag();
+                    DragAndDrop.SetGenericData("AvatarPresetUploader.Configure." + listKey, id);
+                    DragAndDrop.StartDrag("Reorder feature");
+                    configureDragStarted = true;
+                    GUIUtility.hotControl = 0;
+                }
+                current.Use();
+            }
+            else if (current.type == EventType.MouseUp && GUIUtility.hotControl == controlId)
+            {
+                GUIUtility.hotControl = 0;
+                current.Use();
+            }
+
+            string payloadKey = "AvatarPresetUploader.Configure." + listKey;
+            string sourceId = DragAndDrop.GetGenericData(payloadKey) as string;
+            if (string.IsNullOrEmpty(sourceId) || (current.type != EventType.DragUpdated && current.type != EventType.DragPerform)) return;
+            DragAndDrop.visualMode = DragAndDropVisualMode.Move;
+            if (current.type == EventType.DragPerform)
+            {
+                int sourceIndex = items.FindIndex(item => GetConfigureItemId(item) == sourceId);
+                if (sourceIndex >= 0 && sourceIndex != index)
+                    CommitConfiguration("Reorder feature", () => ConfigureEditorActions.Move(items, sourceIndex, index));
+                DragAndDrop.AcceptDrag();
+                DragAndDrop.SetGenericData(payloadKey, null);
+                configureDragStarted = false;
+            }
+            current.Use();
+        }
+
+        static string GetConfigureItemId<T>(T item) where T : class
+        {
+            var group = item as FeatureGroup;
+            if (group != null) return group.id;
+            var option = item as PresetOption;
+            return option == null ? null : option.id;
         }
         void DrawCombinations(float top)
         {
@@ -171,7 +309,7 @@ namespace UdonWorks.AvatarPresetUploader
                 {
                     if (g == null || g.options == null) continue;
                     int conditions = settings.optionFilters.Count(x => x != null && x.choice != FilterChoice.Ignore && g.options.Any(o => o != null && o.id == x.optionId));
-                    EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal(); bool open = settings.expandedFilters.Contains(g.id); bool next = EditorGUILayout.Foldout(open, g.name + " (" + conditions + " condition" + (conditions == 1 ? "" : "s") + ")", true);
+                    EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal(); bool open = settings.expandedFilters.Contains(g.id); bool next = EditorGUILayout.Foldout(open, g.name + " · " + GroupModeLabel(g.mode) + " (" + conditions + " condition" + (conditions == 1 ? "" : "s") + ")", true);
                     if (next != open) { if (next) settings.expandedFilters.Add(g.id); else settings.expandedFilters.Remove(g.id); }
                     if (GUILayout.Button(new GUIContent("...", "Group filter actions"), EditorStyles.miniButton, GUILayout.Width(28))) GroupFilterMenu(g); EditorGUILayout.EndHorizontal();
                     if (!next) { EditorGUILayout.EndVertical(); continue; }
@@ -208,7 +346,7 @@ namespace UdonWorks.AvatarPresetUploader
                     settings.advancedMatchingExpanded = EditorGUILayout.Foldout(settings.advancedMatchingExpanded, "Advanced matching", true);
                     if (settings.advancedMatchingExpanded)
                         foreach (var group in settings.groups.Where(g => g != null && g.mode == GroupMode.MultipleAllowed))
-                            SetGroupMatchAll(group.id, EditorGUILayout.ToggleLeft(group.name + ": Match all included options", GetGroupMatchAll(group.id)));
+                            SetGroupMatchAll(group.id, EditorGUILayout.ToggleLeft(group.name + " · " + GroupModeLabel(group.mode) + ": Match all included options", GetGroupMatchAll(group.id)));
                 }
                 DrawSharedFilters();
                 settings.advancedFiltersExpanded = EditorGUILayout.Foldout(settings.advancedFiltersExpanded, "Advanced filters", true);
