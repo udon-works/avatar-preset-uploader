@@ -224,9 +224,85 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
+        public void ExplicitCardDeselectionSurvivesReconcileUntilAnotherCardIsSelected()
+        {
+            CombinationEngine.Reconcile(settings);
+            var firstId = settings.combinations.First(x => x.wasPresent).id;
+            settings.SelectCombination(firstId);
+            settings.ClearCombinationSelection();
+            CombinationEngine.Reconcile(settings);
+            Assert.That(settings.selectedCombinationId, Is.Empty);
+            Assert.That(settings.selectionClearedExplicitly, Is.True);
+
+            settings.SelectCombination(firstId);
+            CombinationEngine.Reconcile(settings);
+            Assert.That(settings.selectedCombinationId, Is.EqualTo(firstId));
+            Assert.That(settings.selectionClearedExplicitly, Is.False);
+        }
+
+        [Test]
+        public void NameCanResetToAutomaticAndCompositionIgnoresOverride()
+        {
+            var combination = new CombinationRecord { id = "composition", wasPresent = true, optionIds = new List<string> { a.id }, nameOverride = "Custom label" };
+            string composition = settings.FeatureComposition(combination);
+            Assert.That(composition, Does.Contain("ON: Style / Casual"));
+            Assert.That(composition, Does.Contain("OFF: Style / Formal"));
+            Assert.That(settings.DisplayName(combination), Is.EqualTo("Custom label"));
+            AvatarPresetSettings.ResetNameToAutomatic(combination);
+            Assert.That(combination.nameOverride, Is.Empty);
+            Assert.That(settings.DisplayName(combination), Is.EqualTo("Casual"));
+            Assert.That(settings.FeatureComposition(combination), Is.EqualTo(composition));
+        }
+
+        [Test]
+        public void PendingRecommendationCanChangeWithoutConfirmingAndBulkUsesCurrentValue()
+        {
+            var pending = new CombinationRecord { id = "editable-recommendation", wasPresent = true, decision = CombinationDecision.Pending, recommendedEnabled = true };
+            settings.combinations.Add(pending);
+            Assert.That(AvatarPresetSettings.SetPendingRecommendation(pending, false), Is.True);
+            Assert.That(pending.decision, Is.EqualTo(CombinationDecision.Pending));
+            var result = DemoPipeline.ConfirmPendingSnapshot(settings, new[] { pending.id }, PendingAction.Recommendations);
+            Assert.That(result.enabled, Is.Zero);
+            Assert.That(result.disabled, Is.EqualTo(1));
+            Assert.That(pending.decision, Is.EqualTo(CombinationDecision.Disabled));
+            Assert.That(AvatarPresetSettings.SetPendingRecommendation(pending, true), Is.False, "Confirmed decisions are not recommendation controls.");
+        }
+
+        [TestCase(620f, 440f)]
+        [TestCase(1200f, 800f)]
+        public void CombinationListsFitAvailableHeightWithFiltersAndDetail(float width, float height)
+        {
+            const float contentTop = 112f;
+            var expanded = PrototypeLayout.Combinations(width, height, contentTop, true, true, true, 8);
+            Assert.That(expanded.bodyHeight, Is.GreaterThan(0));
+            Assert.That(expanded.detailHeight, Is.GreaterThan(0));
+            Assert.That(expanded.pendingListHeight, Is.GreaterThan(0));
+            Assert.That(expanded.regularListHeight, Is.GreaterThan(0));
+            Assert.That(contentTop + expanded.bodyHeight + expanded.detailHeight + 8, Is.LessThanOrEqualTo(height + .01f));
+
+            var collapsedFilters = PrototypeLayout.Combinations(width, height, contentTop, false, true, true, 8);
+            Assert.That(collapsedFilters.filterWidth, Is.LessThan(expanded.filterWidth));
+            Assert.That(collapsedFilters.pendingListHeight + collapsedFilters.regularListHeight, Is.EqualTo(expanded.pendingListHeight + expanded.regularListHeight).Within(.01f));
+
+            var collapsedPending = PrototypeLayout.Combinations(width, height, contentTop, true, false, false, 8);
+            Assert.That(collapsedPending.pendingListHeight, Is.Zero);
+            Assert.That(collapsedPending.regularListHeight, Is.GreaterThan(expanded.regularListHeight));
+            var rowViewport = PrototypeLayout.PublishRows(width, 300);
+            Assert.That(rowViewport.y, Is.EqualTo(34));
+            Assert.That(rowViewport.yMax, Is.EqualTo(300));
+            float splitListWidth = PrototypeLayout.PublishListWidth(width, true);
+            Assert.That(splitListWidth, Is.LessThanOrEqualTo(width));
+            Assert.That(width - splitListWidth, Is.GreaterThanOrEqualTo(250), "Error details retain at least a 250 px panel at the supported minimum width.");
+            var visibleRows = PrototypeLayout.VisiblePublishRows(420, rowViewport.height, 500);
+            Assert.That(visibleRows.x, Is.EqualTo(10));
+            Assert.That(visibleRows.y, Is.EqualTo(17));
+            Assert.That(visibleRows.y - visibleRows.x, Is.LessThan(500), "Only rows intersecting the fixed-header viewport are drawn.");
+        }
+
+        [Test]
         public void DurableFilterAndPresentationStateSurvivesUnitySerialization()
         {
-            settings.filterMode = CombinationFilterMode.FilterByOptions; settings.search = "kept"; settings.filtersExpanded = false;
+            settings.filterMode = CombinationFilterMode.FilterByOptions; settings.search = "kept"; settings.filtersExpanded = false; settings.selectionClearedExplicitly = true;
             settings.advancedFiltersExpanded = true; settings.advancedMatchingExpanded = true; settings.pendingReviewExpanded = false; settings.includePending = true;
             settings.pendingReviewHadItems = true; settings.observedPendingIds.Add("pending-id"); settings.uploadFilter = 2;
             settings.optionFilters.Add(new OptionFilterState { optionId = a.id, choice = FilterChoice.Exclude });
@@ -239,6 +315,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(restored.filterMode, Is.EqualTo(settings.filterMode)); Assert.That(restored.search, Is.EqualTo("kept"));
                 Assert.That(restored.filtersExpanded, Is.False); Assert.That(restored.advancedFiltersExpanded, Is.True); Assert.That(restored.advancedMatchingExpanded, Is.True);
                 Assert.That(restored.pendingReviewExpanded, Is.False); Assert.That(restored.includePending, Is.True);
+                Assert.That(restored.selectionClearedExplicitly, Is.True);
                 Assert.That(restored.pendingReviewHadItems, Is.True); Assert.That(restored.observedPendingIds, Does.Contain("pending-id")); Assert.That(restored.uploadFilter, Is.EqualTo(2));
                 Assert.That(restored.optionFilters.Single().choice, Is.EqualTo(FilterChoice.Exclude));
                 Assert.That(restored.groupMatches.Single().matchAll, Is.True); Assert.That(restored.expandedFilters, Does.Contain(choices.id));

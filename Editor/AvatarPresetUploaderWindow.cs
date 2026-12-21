@@ -13,11 +13,14 @@ namespace UdonWorks.AvatarPresetUploader
         const string SettingsPath = "Assets/AvatarPresetUploader/AvatarPresetUploaderSettings.asset";
         AvatarPresetSettings settings;
         int tab;
-        Vector2 configureScroll, filterScroll, pendingCardsScroll, regularCardsScroll, errorScroll;
+        Vector2 configureScroll, filterScroll, pendingCardsScroll, regularCardsScroll, errorScroll, errorDetailScroll, combinationDetailScroll;
         float tableScrollY;
         bool showRawLog, followActiveRows = true;
         readonly Dictionary<string, bool> showAllGroups = new Dictionary<string, bool>();
         readonly Dictionary<string, string> groupSearch = new Dictionary<string, string>();
+        readonly HashSet<string> collapsedConfigureGroups = new HashSet<string>();
+        readonly HashSet<string> collapsedConfigureOptions = new HashSet<string>();
+        readonly List<Rect> drawnCardRects = new List<Rect>();
         readonly CombinationThumbnailCache thumbnails = new CombinationThumbnailCache();
         CombinationPreviewStage previewStage;
         Stage previousStage;
@@ -64,7 +67,7 @@ namespace UdonWorks.AvatarPresetUploader
             tab = GUILayout.Toolbar(tab, TabLabels, GUILayout.Height(26)); if (oldTab != tab && tab != 1) ClosePreview();
             float contentTop = GUILayoutUtility.GetLastRect().yMax + 4;
             EditorGUI.BeginChangeCheck();
-            if (tab == 0) DrawConfigure(); else if (tab == 1) DrawCombinations(); else DrawPublish(contentTop);
+            if (tab == 0) DrawConfigure(); else if (tab == 1) DrawCombinations(contentTop); else DrawPublish(contentTop);
             if (EditorGUI.EndChangeCheck()) { CombinationEngine.SyncObsoleteUploads(settings); EditorUtility.SetDirty(settings); ScheduleSave(); }
             if (!string.Equals(beforeConfiguration, ContentConfigurationKey(), StringComparison.Ordinal))
             {
@@ -90,19 +93,30 @@ namespace UdonWorks.AvatarPresetUploader
             for (int gi = 0; gi < settings.groups.Count; gi++)
             {
                 var g = settings.groups[gi]; EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal();
+                bool groupOpen = !collapsedConfigureGroups.Contains(g.id);
+                bool groupNext = EditorGUILayout.Foldout(groupOpen, "", true, GUILayout.Width(14));
+                if (groupNext != groupOpen) { if (groupNext) collapsedConfigureGroups.Remove(g.id); else collapsedConfigureGroups.Add(g.id); }
                 g.name = EditorGUILayout.TextField("Group", g.name); g.mode = (GroupMode)EditorGUILayout.EnumPopup(g.mode, GUILayout.Width(150));
                 if (GUILayout.Button("↑", GUILayout.Width(26)) && gi > 0) { settings.groups.RemoveAt(gi); settings.groups.Insert(gi - 1, g); Save("Move group up"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
                 if (GUILayout.Button("↓", GUILayout.Width(26)) && gi < settings.groups.Count - 1) { settings.groups.RemoveAt(gi); settings.groups.Insert(gi + 1, g); Save("Move group down"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
                 if (GUILayout.Button("Remove", GUILayout.Width(62))) { var oldNames = CombinationEngine.CaptureHistoricalNames(settings); settings.groups.RemoveAt(gi); CombinationEngine.Reconcile(settings); CombinationEngine.RestoreHistoricalNames(settings, oldNames); Save("Remove group"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
                 EditorGUILayout.EndHorizontal();
+                if (!groupNext) { EditorGUILayout.EndVertical(); continue; }
                 for (int oi = 0; oi < g.options.Count; oi++)
                 {
-                    var o = g.options[oi]; EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal();
+                    var o = g.options[oi]; EditorGUILayout.BeginHorizontal(); GUILayout.Space(18); EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal();
+                    bool optionOpen = !collapsedConfigureOptions.Contains(o.id);
+                    bool optionNext = EditorGUILayout.Foldout(optionOpen, "", true, GUILayout.Width(14));
+                    if (optionNext != optionOpen) { if (optionNext) collapsedConfigureOptions.Remove(o.id); else collapsedConfigureOptions.Add(o.id); }
                     o.name = EditorGUILayout.TextField("Option", o.name);
-                    if (GUILayout.Button("Remove", GUILayout.Width(62))) { var oldNames = CombinationEngine.CaptureHistoricalNames(settings); g.options.RemoveAt(oi); CombinationEngine.Reconcile(settings); CombinationEngine.RestoreHistoricalNames(settings, oldNames); Save("Remove option"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
+                    if (GUILayout.Button("Remove", GUILayout.Width(62))) { var oldNames = CombinationEngine.CaptureHistoricalNames(settings); g.options.RemoveAt(oi); CombinationEngine.Reconcile(settings); CombinationEngine.RestoreHistoricalNames(settings, oldNames); Save("Remove option"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); EditorGUILayout.EndHorizontal(); break; }
                     EditorGUILayout.EndHorizontal();
-                    for (int ti = 0; ti < o.targetIds.Count; ti++) { var before = AvatarPresetSettings.Resolve(o.targetIds[ti]); var after = (GameObject)EditorGUILayout.ObjectField("Target", before, typeof(GameObject), true); if (after != before) { o.targetIds[ti] = AvatarPresetSettings.GetObjectId(after); Save("Set option target"); } }
-                    if (GUILayout.Button("Add target")) { o.targetIds.Add(""); Save("Add target"); } EditorGUILayout.EndVertical();
+                    if (optionNext)
+                    {
+                        for (int ti = 0; ti < o.targetIds.Count; ti++) { var before = AvatarPresetSettings.Resolve(o.targetIds[ti]); var after = (GameObject)EditorGUILayout.ObjectField("Target", before, typeof(GameObject), true); if (after != before) { o.targetIds[ti] = AvatarPresetSettings.GetObjectId(after); Save("Set option target"); } }
+                        if (GUILayout.Button("Add target")) { o.targetIds.Add(""); Save("Add target"); }
+                    }
+                    EditorGUILayout.EndVertical(); EditorGUILayout.EndHorizontal();
                 }
                 if (GUILayout.Button("Add option")) { g.options.Add(new PresetOption()); Save("Add option"); } EditorGUILayout.EndVertical();
             }
@@ -122,22 +136,31 @@ namespace UdonWorks.AvatarPresetUploader
             if (GUILayout.Button("Apply group changes and regenerate")) { CombinationEngine.Reconcile(settings); Save("Regenerate combinations"); }
             EditorGUILayout.EndScrollView();
         }
-        void DrawCombinations()
+        void DrawCombinations(float top)
         {
             RefreshPendingPresentation();
-            int pending = settings.combinations.Count(x => x.wasPresent && x.decision == CombinationDecision.Pending);
-            if (pending > 0) EditorGUILayout.HelpBox(pending + " decision(s) pending. Recommendations are not confirmed.", MessageType.Warning);
-            EditorGUILayout.BeginHorizontal(); DrawFilters(); DrawCards(); EditorGUILayout.EndHorizontal();
             var selected = settings.FindCombination(settings.selectedCombinationId);
-            if (selected != null && selected.wasPresent) DrawDetail(selected);
+            int pendingCount = settings.combinations.Count(x => x.wasPresent && x.decision == CombinationDecision.Pending);
+            var layout = PrototypeLayout.Combinations(position.width, position.height, top, settings.filtersExpanded, selected != null && selected.wasPresent, settings.pendingReviewExpanded, pendingCount);
+            float detailHeight = layout.detailHeight;
+            float bodyHeight = layout.bodyHeight;
+            GUILayout.BeginArea(new Rect(0, top, position.width, bodyHeight));
+            float filterWidth = layout.filterWidth;
+            EditorGUILayout.BeginHorizontal(); DrawFilters(bodyHeight, filterWidth); DrawCards(bodyHeight, position.width - filterWidth); EditorGUILayout.EndHorizontal();
+            GUILayout.EndArea();
+            if (selected != null && selected.wasPresent)
+            {
+                var detailRect = new Rect(0, top + bodyHeight + 3, position.width, detailHeight);
+                GUILayout.BeginArea(detailRect); DrawDetail(selected); GUILayout.EndArea();
+            }
         }
-        void DrawFilters()
+        void DrawFilters(float availableHeight, float filterWidth)
         {
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(Mathf.Clamp(position.width * .29f, 180, 260)));
-            settings.filtersExpanded = EditorGUILayout.Foldout(settings.filtersExpanded, "Filters", true, EditorStyles.boldLabel);
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(filterWidth), GUILayout.Height(availableHeight));
+            settings.filtersExpanded = EditorGUILayout.Foldout(settings.filtersExpanded, settings.filtersExpanded ? "Filters" : "F", true, EditorStyles.boldLabel);
             if (settings.filtersExpanded)
             {
-                filterScroll = EditorGUILayout.BeginScrollView(filterScroll, GUILayout.Height(Mathf.Max(220, position.height - 235)));
+                filterScroll = EditorGUILayout.BeginScrollView(filterScroll, GUILayout.ExpandHeight(true));
                 EditorGUILayout.BeginHorizontal(); settings.filterMode = (CombinationFilterMode)GUILayout.Toolbar((int)settings.filterMode, new[] { "Search by Name", "Filter by Options" });
                 if (GUILayout.Button("Reset all", GUILayout.Width(58))) ResetFilters(); EditorGUILayout.EndHorizontal();
                 using (new EditorGUI.DisabledScope(settings.filterMode != CombinationFilterMode.SearchByName)) settings.search = EditorGUILayout.TextField("Name", settings.search);
@@ -145,12 +168,11 @@ namespace UdonWorks.AvatarPresetUploader
                 foreach (var g in settings.groups)
                 {
                     if (g == null || g.options == null) continue;
-                    int includes = settings.optionFilters.Count(x => x != null && x.choice == FilterChoice.Include && g.options.Any(o => o != null && o.id == x.optionId));
-                    int excludes = settings.optionFilters.Count(x => x != null && x.choice == FilterChoice.Exclude && g.options.Any(o => o != null && o.id == x.optionId));
-                    EditorGUILayout.BeginHorizontal(); bool open = settings.expandedFilters.Contains(g.id); bool next = EditorGUILayout.Foldout(open, g.name + " (" + includes + " include, " + excludes + " exclude)", true);
+                    int conditions = settings.optionFilters.Count(x => x != null && x.choice != FilterChoice.Ignore && g.options.Any(o => o != null && o.id == x.optionId));
+                    EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal(); bool open = settings.expandedFilters.Contains(g.id); bool next = EditorGUILayout.Foldout(open, g.name + " (" + conditions + " condition" + (conditions == 1 ? "" : "s") + ")", true);
                     if (next != open) { if (next) settings.expandedFilters.Add(g.id); else settings.expandedFilters.Remove(g.id); }
                     if (GUILayout.Button(new GUIContent("...", "Group filter actions"), EditorStyles.miniButton, GUILayout.Width(28))) GroupFilterMenu(g); EditorGUILayout.EndHorizontal();
-                    if (!next) continue;
+                    if (!next) { EditorGUILayout.EndVertical(); continue; }
                     if (!showAllGroups.ContainsKey(g.id)) showAllGroups[g.id] = false;
                     bool expanded = showAllGroups[g.id]; int limit = expanded ? g.options.Count : Math.Min(5, g.options.Count);
                     if (expanded) { string query; groupSearch.TryGetValue(g.id, out query); groupSearch[g.id] = EditorGUILayout.TextField("Search options", query ?? ""); }
@@ -176,6 +198,7 @@ namespace UdonWorks.AvatarPresetUploader
                         if (changed) SetOptionFilter(o.id, state == FilterChoice.Ignore ? FilterChoice.Include : state == FilterChoice.Include ? FilterChoice.Exclude : FilterChoice.Ignore);
                     }
                     if (!expanded && g.options.Count > 5 && GUILayout.Button("Show all (" + g.options.Count + ")", EditorStyles.miniButton)) showAllGroups[g.id] = true;
+                    EditorGUILayout.EndVertical();
                 }
                 using (new EditorGUI.DisabledScope(settings.filterMode != CombinationFilterMode.FilterByOptions))
                 if (settings.groups.Any(g => g != null && g.mode == GroupMode.MultipleAllowed))
@@ -211,60 +234,100 @@ namespace UdonWorks.AvatarPresetUploader
             bool changed = CombinationFilterEngine.UpdatePendingReviewPresentation(settings);
             if (changed) { EditorUtility.SetDirty(settings); ScheduleSave(); }
         }
-        void DrawCards()
+        void DrawCards(float availableHeight, float availableWidth)
         {
             var filtered = Visible(); var pending = CombinationFilterEngine.PendingReview(filtered); var regular = CombinationFilterEngine.Regular(filtered, settings.includePending);
-            EditorGUILayout.BeginVertical(); EditorGUILayout.BeginHorizontal(); GUILayout.Label(filtered.Count + " matching combination(s)", EditorStyles.boldLabel);
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.Height(availableHeight)); EditorGUILayout.BeginHorizontal(); GUILayout.Label(filtered.Count + " matching combination(s)", EditorStyles.boldLabel);
             using (new EditorGUI.DisabledScope(pending.Count == 0)) if (GUILayout.Button("Pending actions...", GUILayout.Width(130))) PendingMenu(filtered, pending);
             if (GUILayout.Button("Bulk enabled...", GUILayout.Width(120))) EnabledMenu(); EditorGUILayout.EndHorizontal();
+            GUILayout.Label(pending.Count + " decision(s) pending. Recommendations are not confirmed.", EditorStyles.miniLabel);
             if (pending.Count > 0)
             {
                 settings.pendingReviewExpanded = EditorGUILayout.Foldout(settings.pendingReviewExpanded, "Pending Review (" + pending.Count + ")", true, EditorStyles.foldoutHeader);
-                if (settings.pendingReviewExpanded) DrawCardGrid(pending, ref pendingCardsScroll, "No pending combinations match these filters.");
             }
             settings.includePending = EditorGUILayout.ToggleLeft("Include pending in regular list", settings.includePending);
+            float listsHeight = Mathf.Max(0, availableHeight - 54 - (pending.Count > 0 ? 22 : 0));
+            float pendingHeight = pending.Count > 0 && settings.pendingReviewExpanded ? listsHeight * .5f : 0;
+            float regularHeight = listsHeight - pendingHeight;
+            if (pendingHeight > 0) DrawCardGrid(pending, ref pendingCardsScroll, "No pending combinations match these filters.", pendingHeight, availableWidth);
             string emptyMessage = filtered.Count == 0 ? "No combinations match these filters." : "No confirmed combinations match these filters.";
-            DrawCardGrid(regular, ref regularCardsScroll, emptyMessage); EditorGUILayout.EndVertical();
+            DrawCardGrid(regular, ref regularCardsScroll, emptyMessage, regularHeight, availableWidth); EditorGUILayout.EndVertical();
         }
-        void DrawCardGrid(List<CombinationRecord> cards, ref Vector2 scroll, string emptyMessage)
+        void DrawCardGrid(List<CombinationRecord> cards, ref Vector2 scroll, string emptyMessage, float viewportHeight, float availableWidth)
         {
-            float viewportHeight = Mathf.Max(180, position.height - 280); scroll = EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(viewportHeight));
-            int columns = Mathf.Max(1, Mathf.FloorToInt((position.width - 280) / 174)); int rowCount = (cards.Count + columns - 1) / columns;
-            int firstRow = Mathf.Clamp(Mathf.FloorToInt(scroll.y / 150), 0, rowCount); int lastRow = Mathf.Clamp(Mathf.CeilToInt((scroll.y + viewportHeight) / 150), firstRow, rowCount); GUILayout.Space(firstRow * 150);
-            for (int i = firstRow * columns; i < Math.Min(cards.Count, lastRow * columns); i += columns) { EditorGUILayout.BeginHorizontal(); for (int j = 0; j < columns && i + j < cards.Count; j++) DrawCard(cards[i + j]); EditorGUILayout.EndHorizontal(); }
-            if (cards.Count == 0) GUILayout.Label(emptyMessage, EditorStyles.miniLabel); else GUILayout.Space(Mathf.Max(0, (rowCount - lastRow) * 150)); EditorGUILayout.EndScrollView();
+            viewportHeight = Mathf.Max(38, viewportHeight); var viewport = GUILayoutUtility.GetRect(availableWidth, viewportHeight, GUILayout.ExpandWidth(true), GUILayout.Height(viewportHeight));
+            bool deselectClick = Event.current.type == EventType.MouseDown && Event.current.button == 0 && viewport.Contains(Event.current.mousePosition);
+            drawnCardRects.Clear();
+            int columns = Mathf.Max(1, Mathf.FloorToInt((availableWidth - 8) / 164)); int rowCount = (cards.Count + columns - 1) / columns;
+            scroll = GUI.BeginScrollView(viewport, scroll, new Rect(0, 0, availableWidth - 16, rowCount * 150));
+            int firstRow = Mathf.Clamp(Mathf.FloorToInt(scroll.y / 150), 0, rowCount); int lastRow = Mathf.Clamp(Mathf.CeilToInt((scroll.y + viewportHeight) / 150), firstRow, rowCount);
+            if (cards.Count == 0) GUI.Label(new Rect(6, 6, Mathf.Max(100, availableWidth - 24), 30), emptyMessage, EditorStyles.miniLabel);
+            else for (int i = firstRow * columns; i < Math.Min(cards.Count, lastRow * columns); i += columns)
+                for (int j = 0; j < columns && i + j < cards.Count; j++) DrawCard(cards[i + j], new Rect(j * 164, i / columns * 150, 160, 142));
+            GUI.EndScrollView();
+            if (deselectClick && Event.current.type == EventType.MouseDown && settings.FindCombination(settings.selectedCombinationId) != null)
+            {
+                Vector2 contentPoint = Event.current.mousePosition - viewport.position + scroll;
+                bool onCard = drawnCardRects.Any(r => r.Contains(contentPoint));
+                bool onScrollbar = Event.current.mousePosition.x >= viewport.xMax - 16;
+                if (!onCard && !onScrollbar) { settings.ClearCombinationSelection(); ClosePreview(); Save("Clear card selection"); Event.current.Use(); }
+            }
         }
-        void DrawCard(CombinationRecord c)
+        void DrawCard(CombinationRecord c, Rect rect)
         {
+            drawnCardRects.Add(rect);
+            GUI.BeginGroup(rect);
+            bool backgroundClick = Event.current.type == EventType.MouseDown && Event.current.button == 0 && new Rect(0, 0, 160, 142).Contains(Event.current.mousePosition);
             Color previousColor = GUI.color;
-            if (c.decision == CombinationDecision.Disabled) GUI.color = previousColor * new Color(.7f, .7f, .7f, 1f);
+            bool subdued = c.decision == CombinationDecision.Disabled || c.decision == CombinationDecision.Pending && !c.recommendedEnabled;
+            if (subdued) GUI.color = previousColor * new Color(.72f, .72f, .72f, 1f);
             GUIStyle cardStyle = c.id == settings.selectedCombinationId ? GUI.skin.FindStyle("selectionRect") ?? EditorStyles.helpBox : EditorStyles.helpBox;
-            EditorGUILayout.BeginVertical(cardStyle, GUILayout.Width(160), GUILayout.Height(142));
+            GUI.Box(new Rect(0, 0, 160, 142), GUIContent.none, cardStyle);
             string thumbnailLabel;
             var thumbnail = thumbnails.Get(c.id, settings.AvatarRoot, settings, c, out thumbnailLabel);
-            bool imageSelected = GUILayout.Button(thumbnail, GUIStyle.none, GUILayout.Width(148), GUILayout.Height(68));
-            GUILayout.Label(thumbnailLabel, EditorStyles.miniLabel, GUILayout.Height(14));
-            bool nameSelected = GUILayout.Button(settings.DisplayName(c), EditorStyles.boldLabel, GUILayout.Height(24));
-            if (imageSelected || nameSelected) { settings.selectedCombinationId = c.id; UpdateOpenPreview(c); Save("Select card preview"); }
-            GUILayout.Label(Decision(c), EditorStyles.miniLabel); EditorGUILayout.BeginHorizontal();
+            bool imageSelected = GUI.Button(new Rect(6, 4, 148, 56), thumbnail, GUIStyle.none);
+            GUI.Label(new Rect(4, 60, 152, 13), thumbnailLabel, EditorStyles.miniLabel);
+            bool nameSelected = GUI.Button(new Rect(3, 73, 154, 20), settings.DisplayName(c), EditorStyles.boldLabel);
+            if (imageSelected || nameSelected) { settings.SelectCombination(c.id); UpdateOpenPreview(c); Save("Select card preview"); }
+            GUI.Label(new Rect(3, 94, 154, 14), Decision(c), EditorStyles.miniLabel);
             if (c.decision == CombinationDecision.Pending)
-            { if (GUILayout.Button("Enable")) Confirm(c, true); if (GUILayout.Button("Disable")) Confirm(c, false); }
+            {
+                bool recommendation = GUI.Toggle(new Rect(3, 108, 154, 16), c.recommendedEnabled, c.recommendedEnabled ? "Recommend: Enabled" : "Recommend: Disabled", EditorStyles.miniButton);
+                if (recommendation != c.recommendedEnabled && AvatarPresetSettings.SetPendingRecommendation(c, recommendation)) Save("Change pending recommendation");
+                if (GUI.Button(new Rect(3, 124, 75, 16), "Enable")) Confirm(c, true);
+                if (GUI.Button(new Rect(82, 124, 75, 16), "Disable")) Confirm(c, false);
+            }
             else
             {
-                bool enabled = c.decision == CombinationDecision.Enabled; bool next = GUILayout.Toggle(enabled, "Enabled", EditorStyles.toggle);
+                bool enabled = c.decision == CombinationDecision.Enabled; bool next = GUI.Toggle(new Rect(3, 112, 154, 22), enabled, "Enabled");
                 if (next != enabled) Confirm(c, next);
             }
-            EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); GUI.color = previousColor;
+            if (backgroundClick && Event.current.type == EventType.MouseDown)
+            {
+                settings.SelectCombination(c.id); UpdateOpenPreview(c); Save("Select card preview"); Event.current.Use();
+            }
+            GUI.color = previousColor; GUI.EndGroup();
         }
         void DrawDetail(CombinationRecord c)
         {
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal(); EditorGUILayout.LabelField("Selected card", EditorStyles.boldLabel);
-            EditorGUI.BeginChangeCheck(); c.nameOverride = EditorGUILayout.TextField("Name override", c.nameOverride, GUILayout.MaxWidth(420));
-            bool renamed = EditorGUI.EndChangeCheck(); EditorGUILayout.EndHorizontal();
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            combinationDetailScroll = EditorGUILayout.BeginScrollView(combinationDetailScroll, GUILayout.ExpandHeight(true));
+            EditorGUILayout.BeginHorizontal(); EditorGUILayout.LabelField("Selected card", EditorStyles.boldLabel, GUILayout.Width(95));
+            EditorGUI.BeginChangeCheck(); c.nameOverride = EditorGUILayout.TextField("Name override", c.nameOverride, GUILayout.MinWidth(90));
+            bool renamed = EditorGUI.EndChangeCheck();
+            using (new EditorGUI.DisabledScope(string.IsNullOrWhiteSpace(c.nameOverride)))
+                if (GUILayout.Button("Reset name", GUILayout.Width(82))) { AvatarPresetSettings.ResetNameToAutomatic(c); renamed = true; Save("Reset name override"); }
+            EditorGUILayout.EndHorizontal();
             if (renamed) UpdateOpenPreview(c);
-            EditorGUILayout.LabelField("Canonical ID: " + c.id, EditorStyles.miniLabel); EditorGUILayout.LabelField("Decision: " + Decision(c));
+            EditorGUILayout.LabelField("Decision: " + Decision(c) + "    " + settings.FeatureComposition(c), EditorStyles.wordWrappedMiniLabel);
+            if (c.decision == CombinationDecision.Pending)
+            {
+                bool recommendation = EditorGUILayout.ToggleLeft("Recommendation: " + (c.recommendedEnabled ? "Enabled" : "Disabled") + " (pending only)", c.recommendedEnabled);
+                if (recommendation != c.recommendedEnabled && AvatarPresetSettings.SetPendingRecommendation(c, recommendation)) Save("Change pending recommendation");
+            }
             if (GUILayout.Button(previewOpen ? "Close isolated Scene preview" : "Open isolated Scene preview · DEMO")) TogglePreview(c);
             if (previewOpen) EditorGUILayout.HelpBox("Scene view shows a disposable preview stage. Orbit, pan and zoom there; closing restores the previous stage.", MessageType.Info);
+            EditorGUILayout.EndScrollView();
             EditorGUILayout.EndVertical();
         }
         static string Decision(CombinationRecord c) { return c.decision == CombinationDecision.Pending ? "PENDING · recommends " + (c.recommendedEnabled ? "Enabled" : "Disabled") : c.decision.ToString(); }
@@ -294,14 +357,17 @@ namespace UdonWorks.AvatarPresetUploader
         void SetEnabled(bool value, bool filtered) { var rows = (filtered ? Visible() : settings.combinations.Where(x => x.wasPresent).ToList()).Where(x => x.decision != CombinationDecision.Pending); foreach (var c in rows) { c.decision = value ? CombinationDecision.Enabled : CombinationDecision.Disabled; c.lastConfirmedEnabled = c.recommendedEnabled = value; } Save("Bulk enabled state"); }
         void DrawPublish(float top)
         {
-            const float head = 58, foot = 54;
+            const float head = 76, foot = 54;
             var eligible = settings.combinations.Where(c => c.wasPresent && c.decision == CombinationDecision.Enabled).ToList();
             int pending = settings.combinations.Count(c => c.wasPresent && c.decision == CombinationDecision.Pending);
-            int selected = settings.platforms.Count(p => p.selected && IsEligible(p.combinationId));
+            int selectedAvatars = settings.platforms.Where(p => p.selected && IsEligible(p.combinationId)).Select(p => p.combinationId).Distinct().Count();
+            int selectedOperations = settings.platforms.Count(p => p.selected && IsEligible(p.combinationId));
             var runOperations = settings.platforms.Where(p => settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(p))).ToList();
             int completed = runOperations.Count(p => p.upload == OperationStatus.Uploaded || p.build == OperationStatus.BuildFailed || p.upload == OperationStatus.UploadFailed || p.upload == OperationStatus.Canceled);
             GUI.BeginGroup(new Rect(0, top, position.width, head), EditorStyles.toolbar);
-            GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel); GUILayout.Label("Eligible " + eligible.Count + "   Selected " + selected + "   Run " + completed + "/" + runOperations.Count + "   Pending excluded " + pending, EditorStyles.miniLabel);
+            GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel);
+            GUILayout.Label("Eligible avatars " + eligible.Count + "   Selected avatars " + selectedAvatars, EditorStyles.miniLabel);
+            GUILayout.Label("Platform operations " + selectedOperations + " selected   Run " + completed + "/" + runOperations.Count + "   Pending excluded " + pending, EditorStyles.miniLabel);
             if (settings.sharedFailurePaused) GUILayout.Label("PAUSED · shared demo failure · Resume in footer", EditorStyles.boldLabel); GUI.EndGroup();
             float tableHeight = Mathf.Max(0, position.height - top - head - foot);
             GUILayout.BeginArea(new Rect(0, top + head, position.width, tableHeight)); DrawTable(eligible, tableHeight); GUILayout.EndArea();
@@ -314,7 +380,7 @@ namespace UdonWorks.AvatarPresetUploader
             GUILayout.FlexibleSpace();
             if (settings.sharedFailurePaused && GUILayout.Button("Resume demo", GUILayout.Width(112))) { DemoPipeline.ResumeAfterSharedFailure(settings); Save("Resume shared demo run"); }
             if (DemoPipeline.HasWork(settings)) { if (GUILayout.Button("Cancel", GUILayout.Width(78))) { DemoPipeline.Cancel(settings); Save("Cancel simulation"); } }
-            else using (new EditorGUI.DisabledScope(selected == 0))
+            else using (new EditorGUI.DisabledScope(selectedOperations == 0))
                 if (GUILayout.Button("Run demo", GUILayout.Width(Mathf.Min(150, position.width * .24f)))) StartSimulation();
             GUILayout.EndHorizontal(); GUI.EndGroup();
             if (settings.showObsolete) DrawObsolete();
@@ -322,7 +388,7 @@ namespace UdonWorks.AvatarPresetUploader
         void DrawTable(List<CombinationRecord> eligible, float height)
         {
             float width = position.width; bool errors = !string.IsNullOrEmpty(settings.errorCombinationId);
-            float listWidth = errors ? width * .62f : width; float totalHeight = 34 + eligible.Count * 42;
+            float listWidth = PrototypeLayout.PublishListWidth(width, errors); float totalHeight = eligible.Count * 42;
             var pointer = Event.current.mousePosition;
             bool pointerInsideList = pointer.x >= 0 && pointer.x < listWidth && pointer.y >= 0 && pointer.y < height;
             if (pointerInsideList && Event.current.type == EventType.ScrollWheel) followActiveRows = false;
@@ -332,11 +398,10 @@ namespace UdonWorks.AvatarPresetUploader
                 int active = eligible.FindIndex(c => settings.platforms.Any(p => p.combinationId == c.id && (p.build == OperationStatus.Queued || p.build == OperationStatus.Building || p.upload == OperationStatus.Queued || p.upload == OperationStatus.Uploading || p.upload == OperationStatus.Verifying)));
                 if (active >= 0)
                 {
-                    float rowTop = 34 + active * 42;
-                    if (rowTop < tableScrollY || rowTop + 42 > tableScrollY + height) tableScrollY = Mathf.Clamp(rowTop - Mathf.Max(0, height - 42), 0, Mathf.Max(0, totalHeight - height));
+                    float rowTop = active * 42;
+                    if (rowTop < tableScrollY || rowTop + 42 > tableScrollY + height - 34) tableScrollY = Mathf.Clamp(rowTop - Mathf.Max(0, height - 76), 0, Mathf.Max(0, totalHeight - (height - 34)));
                 }
             }
-            var scroll = GUI.BeginScrollView(new Rect(0, 0, listWidth, height), new Vector2(0, tableScrollY), new Rect(0, 0, listWidth - 16, totalHeight)); tableScrollY = scroll.y;
             float contentWidth = listWidth - 16; GUI.Box(new Rect(0, 0, contentWidth, 34), GUIContent.none, EditorStyles.toolbar);
             GUI.Label(new Rect(8, 0, contentWidth * .29f, 22), "Avatar / execution", EditorStyles.boldLabel);
             var eligibleStates = settings.platforms.Where(s => IsEligible(s.combinationId)).ToList();
@@ -358,13 +423,16 @@ namespace UdonWorks.AvatarPresetUploader
                 EditorGUI.showMixedValue = false;
                 if (next != all) SetColumn(Platforms[p], next);
             }
-            int first = Mathf.Max(0, Mathf.FloorToInt(tableScrollY / 42)); int last = Mathf.Min(eligible.Count, Mathf.CeilToInt((tableScrollY + height) / 42));
-            for (int i = first; i < last; i++) DrawRow(eligible[i], i, contentWidth);
+            Rect rowViewport = PrototypeLayout.PublishRows(listWidth, height);
+            float rowsHeight = rowViewport.height;
+            var scroll = GUI.BeginScrollView(rowViewport, new Vector2(0, tableScrollY), new Rect(0, 0, contentWidth, totalHeight)); tableScrollY = scroll.y;
+            Vector2Int visibleRows = PrototypeLayout.VisiblePublishRows(tableScrollY, rowsHeight, eligible.Count);
+            for (int i = visibleRows.x; i < visibleRows.y; i++) DrawRow(eligible[i], i, contentWidth);
             GUI.EndScrollView(); if (errors) DrawError(new Rect(listWidth, 0, width - listWidth, height));
         }
         void DrawRow(CombinationRecord c, int i, float width)
         {
-            float y = 34 + i * 42; if (i % 2 == 0) EditorGUI.DrawRect(new Rect(0, y, width, 42), new Color(.2f, .2f, .2f, .25f));
+            float y = i * 42; if (i % 2 == 0) EditorGUI.DrawRect(new Rect(0, y, width, 42), new Color(.2f, .2f, .2f, .25f));
             GUI.Label(new Rect(8, y + 2, width * .29f, 18), settings.DisplayName(c)); GUI.Label(new Rect(8, y + 21, width * .29f, 17), "ID " + c.id.Substring(0, Math.Min(c.id.Length, 12)) + " · BP " + c.blueprintId, EditorStyles.miniLabel);
             bool row = Platforms.All(p => settings.FindPlatform(c.id, p).selected); bool anyRow = Platforms.Any(p => settings.FindPlatform(c.id, p).selected);
             EditorGUI.showMixedValue = anyRow && !row;
@@ -477,7 +545,9 @@ namespace UdonWorks.AvatarPresetUploader
         }
         void DrawError(Rect rect)
         {
-            GUI.BeginGroup(rect, EditorStyles.helpBox); GUILayout.Label("Error details · DEMO", EditorStyles.boldLabel); var s = settings.FindPlatform(settings.errorCombinationId, settings.errorPlatform);
+            GUI.BeginGroup(rect, EditorStyles.helpBox);
+            errorDetailScroll = GUILayout.BeginScrollView(errorDetailScroll, GUILayout.Height(Mathf.Max(80, rect.height - 4)));
+            GUILayout.Label("Error details · DEMO", EditorStyles.boldLabel); var s = settings.FindPlatform(settings.errorCombinationId, settings.errorPlatform);
             if (s != null)
             {
                 GUILayout.Label(settings.DisplayName(settings.FindCombination(s.combinationId)) + " / " + PlatformName(s.platform)); GUILayout.Label("Failed stage: " + (s.build == OperationStatus.BuildFailed ? "Build" : "Upload"));
@@ -493,7 +563,8 @@ namespace UdonWorks.AvatarPresetUploader
                 using (new EditorGUI.DisabledScope(DemoPipeline.HasWork(settings)))
                     if (GUILayout.Button("Retry failed / unfinished")) StartSimulation(true);
             }
-            if (GUILayout.Button("Previous error")) NavigateError(-1); if (GUILayout.Button("Next error")) NavigateError(1); if (GUILayout.Button("Close")) settings.errorCombinationId = ""; GUI.EndGroup();
+            if (GUILayout.Button("Previous error")) NavigateError(-1); if (GUILayout.Button("Next error")) NavigateError(1); if (GUILayout.Button("Close")) settings.errorCombinationId = "";
+            GUILayout.EndScrollView(); GUI.EndGroup();
         }
         void NavigateError(int dir)
         {

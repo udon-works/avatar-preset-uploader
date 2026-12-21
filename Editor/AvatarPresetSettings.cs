@@ -83,6 +83,7 @@ namespace UdonWorks.AvatarPresetUploader
         public int uploadFilter = -1;
         public int pendingHistoryFilter = -1;
         public string selectedCombinationId = "";
+        public bool selectionClearedExplicitly;
         public string search = "";
         public string errorCombinationId = "";
         public UploadPlatform errorPlatform;
@@ -101,6 +102,25 @@ namespace UdonWorks.AvatarPresetUploader
         public CombinationRecord FindCombination(string id) { return combinations.Find(x => x.id == id); }
         public PlatformRecord FindPlatform(string id, UploadPlatform platform) { return platforms.Find(x => x.combinationId == id && x.platform == platform); }
         public string DisplayName(CombinationRecord c) { if (c == null) return "(missing combination)"; if (!string.IsNullOrWhiteSpace(c.nameOverride)) return c.nameOverride; if (!c.wasPresent && !string.IsNullOrWhiteSpace(c.historicalName)) return c.historicalName; var names = new List<string>(); foreach (var g in groups) foreach (var o in g.options) if (c.optionIds.Contains(o.id)) names.Add(o.name); return names.Count == 0 ? "Base combination" : string.Join(" + ", names.ToArray()); }
+        public string FeatureComposition(CombinationRecord c)
+        {
+            if (c == null) return "Features: unavailable";
+            var enabled = new List<string>();
+            var disabled = new List<string>();
+            foreach (var group in groups.Where(x => x != null))
+                foreach (var option in group.options.Where(x => x != null))
+                    (c.optionIds.Contains(option.id) ? enabled : disabled).Add(group.name + " / " + option.name);
+            return "ON: " + (enabled.Count == 0 ? "none" : string.Join(", ", enabled.ToArray())) + "\nOFF: " + (disabled.Count == 0 ? "none" : string.Join(", ", disabled.ToArray()));
+        }
+        public void ClearCombinationSelection() { selectedCombinationId = ""; selectionClearedExplicitly = true; }
+        public void SelectCombination(string id) { selectedCombinationId = id ?? ""; selectionClearedExplicitly = string.IsNullOrEmpty(selectedCombinationId); }
+        public static void ResetNameToAutomatic(CombinationRecord c) { if (c != null) c.nameOverride = ""; }
+        public static bool SetPendingRecommendation(CombinationRecord c, bool enabled)
+        {
+            if (c == null || c.decision != CombinationDecision.Pending) return false;
+            c.recommendedEnabled = enabled;
+            return true;
+        }
         public static readonly UploadPlatform[] AllPlatforms = { UploadPlatform.Windows, UploadPlatform.Android, UploadPlatform.IOS };
         public void EnsurePlatformRecords(string id) { foreach (var p in AllPlatforms) if (FindPlatform(id, p) == null) platforms.Add(new PlatformRecord { combinationId = id, platform = p, selected = true, freshness = DemoFreshness.New }); }
     }

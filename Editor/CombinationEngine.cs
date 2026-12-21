@@ -159,7 +159,11 @@ namespace UdonWorks.AvatarPresetUploader
             foreach (var duplicate in settings.combinations.GroupBy(x => x.blueprintId, StringComparer.Ordinal).Where(x => x.Count() > 1))
                 foreach (var record in duplicate) record.blueprintId = DemoBlueprintId(record.id);
             var selected = settings.FindCombination(settings.selectedCombinationId);
-            if (selected == null || !selected.wasPresent) settings.selectedCombinationId = settings.combinations.FirstOrDefault(x => x.wasPresent)?.id ?? "";
+            if (selected == null || !selected.wasPresent)
+            {
+                if (settings.selectionClearedExplicitly) settings.selectedCombinationId = "";
+                else settings.selectedCombinationId = settings.combinations.FirstOrDefault(x => x.wasPresent)?.id ?? "";
+            }
             SyncObsoleteUploads(settings);
             var groupIds = new HashSet<string>(settings.groups.Where(x => x != null).Select(x => x.id), StringComparer.Ordinal);
             var optionIds = new HashSet<string>(settings.groups.Where(x => x != null && x.options != null).SelectMany(x => x.options).Where(x => x != null).Select(x => x.id), StringComparer.Ordinal);
