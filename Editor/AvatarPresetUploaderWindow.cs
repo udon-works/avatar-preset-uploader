@@ -30,6 +30,12 @@ namespace UdonWorks.AvatarPresetUploader
         double lastTick;
         static readonly string[] TabLabels = { "1. Configure", "2. Combinations", "3. Build & Publish" };
         static readonly UploadPlatform[] Platforms = AvatarPresetSettings.AllPlatforms;
+        static readonly GUIContent[] GroupModeOptions =
+        {
+            new GUIContent("Single Selection", "Allows zero or one option in this group."),
+            new GUIContent("Multiple Selection", "Allows zero or more options in this group.")
+        };
+        static GUIStyle groupNameFieldStyle;
 
         [MenuItem("Tools/Udon Works/Avatar Preset Uploader")]
         public static void Open() { var w = GetWindow<AvatarPresetUploaderWindow>(); w.titleContent = new GUIContent("Avatar Preset Uploader"); w.minSize = new Vector2(620, 440); }
@@ -71,7 +77,7 @@ namespace UdonWorks.AvatarPresetUploader
         void OnGUI()
         {
             if (!settings) settings = LoadOrCreate();
-            var oldTab = tab; GUILayout.Space(5); GUILayout.Label("Avatar Preset Uploader", EditorStyles.largeLabel);
+            var oldTab = tab; GUILayout.Space(5);
             EditorGUILayout.HelpBox("Prototype — no actual uploads.", MessageType.Info);
             int pendingCount = settings.combinations.Count(x => x.wasPresent && x.decision == CombinationDecision.Pending);
             TabLabels[1] = "2. Combinations" + (pendingCount > 0 ? " (" + pendingCount + ")" : "");
@@ -96,7 +102,7 @@ namespace UdonWorks.AvatarPresetUploader
             EditorGUILayout.Space(5);
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.LabelField("Feature Groups", EditorStyles.boldLabel);
-            if (GUILayout.Button("Add Group", EditorStyles.miniButton, GUILayout.Width(76)))
+            if (GUILayout.Button("+ Group", EditorStyles.miniButton, GUILayout.Width(60)))
                 CommitConfiguration("Add group", () => settings.groups.Add(new FeatureGroup()));
             EditorGUILayout.EndHorizontal();
 
@@ -110,14 +116,14 @@ namespace UdonWorks.AvatarPresetUploader
                 bool groupNext = EditorGUI.Foldout(groupFoldoutRect, groupOpen, GUIContent.none, true);
                 if (groupNext != groupOpen) { if (groupNext) collapsedConfigureGroups.Remove(g.id); else collapsedConfigureGroups.Add(g.id); }
                 DrawConfigureDragHandle("groups", g.id, gi, settings.groups);
-                string groupName = EditorGUILayout.DelayedTextField(g.name, GUILayout.ExpandWidth(true));
+                if (groupNameFieldStyle == null)
+                    groupNameFieldStyle = new GUIStyle(EditorStyles.textField) { fontStyle = FontStyle.Bold };
+                string groupName = EditorGUILayout.DelayedTextField(g.name, groupNameFieldStyle, GUILayout.ExpandWidth(true));
                 if (!string.Equals(groupName, g.name, StringComparison.Ordinal))
                     CommitConfiguration("Rename group", () => g.name = groupName);
-                int nextMode = EditorGUILayout.Popup((int)g.mode, GroupModeLabels, GUILayout.MinWidth(155), GUILayout.MaxWidth(220));
+                int nextMode = EditorGUILayout.Popup((int)g.mode, GroupModeOptions, GUILayout.MinWidth(118), GUILayout.MaxWidth(190));
                 if (nextMode != (int)g.mode)
                     CommitConfiguration("Change group selection mode", () => g.mode = (GroupMode)nextMode);
-                if (GUILayout.Button("+ Option", EditorStyles.miniButton, GUILayout.Width(60)))
-                    CommitConfiguration("Add option", () => g.options.Add(new PresetOption()));
                 if (GUILayout.Button(new GUIContent("−", "Remove group"), EditorStyles.miniButton, GUILayout.Width(22)))
                 {
                     CommitConfiguration("Remove group", () => settings.groups.Remove(g));
@@ -131,7 +137,7 @@ namespace UdonWorks.AvatarPresetUploader
                 {
                     var o = g.options[oi];
                     EditorGUILayout.BeginHorizontal();
-                    GUILayout.Space(18);
+                    GUILayout.Space(24);
                     EditorGUILayout.BeginVertical();
                     EditorGUILayout.BeginHorizontal();
                     bool optionOpen = !collapsedConfigureOptions.Contains(o.id);
@@ -157,7 +163,7 @@ namespace UdonWorks.AvatarPresetUploader
                             int targetIndex = ti;
                             var before = AvatarPresetSettings.Resolve(o.targetIds[targetIndex]);
                             EditorGUILayout.BeginHorizontal();
-                            GUILayout.Space(16);
+                            GUILayout.Space(20);
                             var after = (GameObject)EditorGUILayout.ObjectField(before, typeof(GameObject), true);
                             if (after != before)
                                 CommitConfiguration("Set option target", () => o.targetIds[targetIndex] = AvatarPresetSettings.GetObjectId(after));
@@ -170,7 +176,7 @@ namespace UdonWorks.AvatarPresetUploader
                             EditorGUILayout.EndHorizontal();
                         }
                         EditorGUILayout.BeginHorizontal();
-                        GUILayout.Space(16);
+                        GUILayout.Space(20);
                         if (GUILayout.Button("+ Target", EditorStyles.miniButton, GUILayout.Width(68)))
                             CommitConfiguration("Add target", () => o.targetIds.Add(""));
                         EditorGUILayout.EndHorizontal();
@@ -178,6 +184,11 @@ namespace UdonWorks.AvatarPresetUploader
                     EditorGUILayout.EndVertical();
                     EditorGUILayout.EndHorizontal();
                 }
+                EditorGUILayout.BeginHorizontal();
+                GUILayout.Space(24);
+                if (GUILayout.Button("+ Option", EditorStyles.miniButton, GUILayout.Width(68)))
+                    CommitConfiguration("Add option", () => g.options.Add(new PresetOption()));
+                EditorGUILayout.EndHorizontal();
                 EditorGUILayout.EndVertical();
             }
             EditorGUILayout.Space(8);
@@ -185,7 +196,7 @@ namespace UdonWorks.AvatarPresetUploader
             EditorGUILayout.LabelField("Mutual Exclusions", EditorStyles.boldLabel);
             using (new EditorGUI.DisabledScope(settings.groups.Sum(group => group.options.Count) < 2))
             {
-                if (GUILayout.Button("Add Rule", EditorStyles.miniButton, GUILayout.Width(68)))
+                if (GUILayout.Button("+ Rule", EditorStyles.miniButton, GUILayout.Width(58)))
                 {
                     var options = settings.groups.SelectMany(group => group.options).ToList();
                     CommitConfiguration("Add exclusion", () => settings.rules.Add(new ExclusionRule { name = "New exclusion", firstOptionId = options[0].id, secondOptionId = options[1].id }));
@@ -194,6 +205,8 @@ namespace UdonWorks.AvatarPresetUploader
             EditorGUILayout.EndHorizontal();
             var labels = new List<string> { "(Choose option)" }; var ids = new List<string> { "" };
             foreach (var g in settings.groups) foreach (var o in g.options) { labels.Add(g.name + " / " + o.name); ids.Add(o.id); }
+            if (settings.rules.Count == 0)
+                EditorGUILayout.LabelField("No exclusion rules.", EditorStyles.miniLabel);
             for (int i = 0; i < settings.rules.Count; i++)
             {
                 var rule = settings.rules[i]; EditorGUILayout.BeginHorizontal();
@@ -212,8 +225,7 @@ namespace UdonWorks.AvatarPresetUploader
             EditorGUILayout.EndScrollView();
         }
 
-        static readonly string[] GroupModeLabels = { "Single Selection (zero or one)", "Multiple Selection (zero or more)" };
-        static string GroupModeLabel(GroupMode mode) { return GroupModeLabels[Mathf.Clamp((int)mode, 0, GroupModeLabels.Length - 1)]; }
+        static string GroupModeLabel(GroupMode mode) { return GroupModeOptions[Mathf.Clamp((int)mode, 0, GroupModeOptions.Length - 1)].text; }
 
         void CommitConfiguration(string label, Action change)
         {
