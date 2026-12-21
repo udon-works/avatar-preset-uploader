@@ -30,7 +30,10 @@ namespace UdonWorks.AvatarPresetUploader
         Action queuedConfigureChange;
         Action queuedConfigureAfterChange;
         string queuedConfigureLabel;
-        readonly ConfigureNameFieldFocus configureNameFieldFocus = new ConfigureNameFieldFocus();
+        Rect queuedNameEditorRect;
+        string queuedNameEditorTitle;
+        string queuedNameEditorInitialValue;
+        Action<string> queuedNameEditorCommit;
         float configureListWidth;
         readonly CombinationThumbnailCache thumbnails = new CombinationThumbnailCache();
         CombinationPreviewStage previewStage;
@@ -134,16 +137,20 @@ namespace UdonWorks.AvatarPresetUploader
         void DrawConfigure()
         {
             configureScroll = EditorGUILayout.BeginScrollView(configureScroll);
-            configureNameFieldFocus.BeginEvent(Event.current);
             EditorGUI.BeginChangeCheck();
-            var source = (GameObject)EditorGUILayout.ObjectField("Source Avatar", settings.AvatarRoot, typeof(GameObject), true);
+            Rect sourceRect = EditorGUILayout.GetControlRect();
+            Rect sourceFieldRect = EditorGUI.PrefixLabel(sourceRect, new GUIContent("Source Avatar"));
+            var sourceNotice = ObjectReferencePresentation.Source(settings);
+            var source = (GameObject)EditorGUI.ObjectField(sourceFieldRect, settings.AvatarRoot, typeof(GameObject), true);
+            if (sourceNotice.state == ObjectReferenceState.Missing || sourceNotice.state == ObjectReferenceState.LostSessionOnly)
+                GUI.Label(ObjectReferencePresentation.MissingLabelRect(sourceFieldRect), ObjectReferencePresentation.FieldLabel(sourceNotice, source), EditorStyles.objectField);
             if (EditorGUI.EndChangeCheck())
             {
                 string reason = "";
                 CommitObjectSelection("Set source avatar", () => AvatarPresetSettings.CanReferenceObject(source, out reason),
                     () => settings.SetAvatarRoot(source, out reason), () => reason);
             }
-            DrawSourceReferenceNotice(ObjectReferencePresentation.Source(settings));
+            DrawSourceReferenceNotice(sourceNotice);
 
             EditorGUILayout.Space(5);
             EditorGUILayout.LabelField("Feature Groups", EditorStyles.boldLabel);
@@ -152,7 +159,7 @@ namespace UdonWorks.AvatarPresetUploader
             Rect groupListRect = GUILayoutUtility.GetRect(10, configureGroupList.GetHeight(), GUILayout.ExpandWidth(true));
             configureListWidth = groupListRect.width;
             configureGroupList.DoList(groupListRect);
-            RestoreConfigureFieldFocus();
+            OpenQueuedNameEditor();
             ApplyQueuedConfigureChange();
             EditorGUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
@@ -337,12 +344,16 @@ namespace UdonWorks.AvatarPresetUploader
             var removeRect = new Rect(box.xMax - 6 - removeWidth, y, removeWidth, line);
             var modeRect = new Rect(removeRect.x - spacing - modeWidth, y, modeWidth, line);
             var nameRect = new Rect(x, y, Mathf.Max(60, modeRect.x - spacing - x), line);
-            string nameControl = "ConfigureGroupName_" + group.id;
-            GUI.SetNextControlName(nameControl);
-            TrackConfigureNameField(nameControl, nameRect);
-            string name = EditorGUI.DelayedTextField(nameRect, group.name, groupNameFieldStyle);
-            if (!string.Equals(name, group.name, StringComparison.Ordinal))
-                CommitConfiguration("Rename group", () => group.name = name);
+            if (GUI.Button(nameRect, group.name, groupNameFieldStyle))
+            {
+                string groupId = group.id;
+                QueueNameEditor(nameRect, "Rename group", group.name, value =>
+                {
+                    var current = settings.FindGroup(groupId);
+                    if (current != null && !string.Equals(current.name, value, StringComparison.Ordinal))
+                        CommitConfiguration("Rename group", () => current.name = value);
+                });
+            }
             int nextMode = EditorGUI.Popup(modeRect, (int)group.mode, GroupModeOptions);
             if (nextMode != (int)group.mode)
                 CommitConfiguration("Change group selection mode", () => group.mode = (GroupMode)nextMode);
@@ -386,12 +397,16 @@ namespace UdonWorks.AvatarPresetUploader
             var removeRect = new Rect(rect.xMax - removeWidth, y, removeWidth, line);
             var targetCountRect = new Rect(removeRect.x - spacing - 58, y, 58, line);
             var nameRect = new Rect(x, y, Mathf.Max(60, targetCountRect.x - spacing - x), line);
-            string nameControl = "ConfigureOptionName_" + option.id;
-            GUI.SetNextControlName(nameControl);
-            TrackConfigureNameField(nameControl, nameRect);
-            string name = EditorGUI.DelayedTextField(nameRect, option.name);
-            if (!string.Equals(name, option.name, StringComparison.Ordinal))
-                CommitConfiguration("Rename option", () => option.name = name);
+            if (GUI.Button(nameRect, option.name, EditorStyles.textField))
+            {
+                string optionId = option.id;
+                QueueNameEditor(nameRect, "Rename option", option.name, value =>
+                {
+                    var current = settings.FindOption(optionId);
+                    if (current != null && !string.Equals(current.name, value, StringComparison.Ordinal))
+                        CommitConfiguration("Rename option", () => current.name = value);
+                });
+            }
             EditorGUI.LabelField(targetCountRect, option.targetIds.Count + (option.targetIds.Count == 1 ? " target" : " targets"), EditorStyles.miniLabel);
             if (GUI.Button(removeRect, new GUIContent("−", "Remove option"), EditorStyles.miniButton))
                 QueueConfigureChange("Remove option", () => settings.FindGroup(groupId).options.Remove(option), () => collapsedConfigureOptions.Remove(option.id));
@@ -406,7 +421,10 @@ namespace UdonWorks.AvatarPresetUploader
                 var removeTargetRect = new Rect(rect.xMax - removeWidth, targetY, removeWidth, line);
                 GameObject before = settings.GetOptionTarget(option, targetIndex);
                 EditorGUI.BeginChangeCheck();
+                ObjectReferenceNotice notice = ObjectReferencePresentation.Target(settings, option, targetIndex);
                 var after = (GameObject)EditorGUI.ObjectField(targetRect, before, typeof(GameObject), true);
+                if (notice.state == ObjectReferenceState.Missing || notice.state == ObjectReferenceState.LostSessionOnly)
+                    GUI.Label(ObjectReferencePresentation.MissingLabelRect(targetRect), ObjectReferencePresentation.FieldLabel(notice, after), EditorStyles.objectField);
                 if (EditorGUI.EndChangeCheck())
                 {
                     string reason = "";
@@ -414,14 +432,13 @@ namespace UdonWorks.AvatarPresetUploader
                         () => settings.SetOptionTarget(option, capturedTargetIndex, after, out reason), () => reason);
                 }
                 targetY += line + spacing;
-                ObjectReferenceNotice notice = ObjectReferencePresentation.Target(settings, option, targetIndex);
                 if (notice.visible)
                 {
                     float noticeWidth = ConfigureListLayout.TargetNoticeWidth(rect.width);
                     float noticeHeight = ObjectReferencePresentation.HelpBoxHeight(notice, noticeWidth);
                     EditorGUI.HelpBox(new Rect(rect.x + targetIndent, targetY, noticeWidth, noticeHeight), notice.message, notice.messageType);
                     targetY += noticeHeight + spacing;
-                    if (notice.canClear && GUI.Button(new Rect(rect.x + targetIndent, targetY, 48f, line), "Clear", EditorStyles.miniButton))
+                    if (notice.canClear && GUI.Button(new Rect(rect.xMax - 48f, targetY, 48f, line), "Clear", EditorStyles.miniButton))
                         QueueConfigureChange("Clear unresolved target", () => settings.SetOptionTarget(option, capturedTargetIndex, null, out _),
                             () => thumbnails.Invalidate());
                     if (notice.canClear) targetY += line + spacing;
@@ -486,19 +503,22 @@ namespace UdonWorks.AvatarPresetUploader
             else thumbnails.Invalidate();
         }
 
-        void TrackConfigureNameField(string controlName, Rect fieldRect)
+        void QueueNameEditor(Rect rect, string title, string initialValue, Action<string> commit)
         {
-            configureNameFieldFocus.TrackField(controlName, fieldRect, Event.current);
+            queuedNameEditorRect = rect;
+            queuedNameEditorTitle = title;
+            queuedNameEditorInitialValue = initialValue;
+            queuedNameEditorCommit = commit;
         }
 
-        void CaptureConfigureFieldFocus()
+        void OpenQueuedNameEditor()
         {
-            configureNameFieldFocus.Restore(EditorGUI.FocusTextInControl);
-        }
-
-        void RestoreConfigureFieldFocus()
-        {
-            CaptureConfigureFieldFocus();
+            if (queuedNameEditorCommit == null) return;
+            var content = new ConfigureNamePopupContent(queuedNameEditorTitle, queuedNameEditorInitialValue, queuedNameEditorCommit);
+            PopupWindow.Show(queuedNameEditorRect, content);
+            queuedNameEditorCommit = null;
+            queuedNameEditorTitle = null;
+            queuedNameEditorInitialValue = null;
         }
 
         void DrawSourceReferenceNotice(ObjectReferenceNotice notice)
@@ -507,12 +527,11 @@ namespace UdonWorks.AvatarPresetUploader
             float height = ObjectReferencePresentation.HelpBoxHeight(notice, position.width - 24f);
             EditorGUI.HelpBox(EditorGUILayout.GetControlRect(false, height, EditorStyles.helpBox), notice.message, notice.messageType);
             if (!notice.canClear) return;
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Clear", EditorStyles.miniButton, GUILayout.Width(48f)))
+            Rect clearRow = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
+            var clearRect = new Rect(clearRow.xMax - 48f, clearRow.y, 48f, clearRow.height);
+            if (GUI.Button(clearRect, "Clear", EditorStyles.miniButton))
                 CommitObjectSelection("Clear source avatar", () => true,
                     () => settings.SetAvatarRoot(null, out _), () => "");
-            EditorGUILayout.EndHorizontal();
         }
 
         void DrawCombinations(float top)

@@ -432,72 +432,39 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
-        public void ConfigureNameFieldFocusRoutesMouseAndKeyboardEventsToNamedControl()
-        {
-            var focus = new ConfigureNameFieldFocus();
-            var rect = new Rect(24f, 30f, 160f, 18f);
-            var routedNames = new List<string>();
-
-            var mouseDown = new Event { type = EventType.MouseDown, mousePosition = new Vector2(40f, 35f), button = 0 };
-            focus.BeginEvent(mouseDown);
-            focus.TrackField("ConfigureGroupName_test", rect, mouseDown);
-            focus.Restore(routedNames.Add);
-            Assert.That(routedNames, Is.EqualTo(new[] { "ConfigureGroupName_test" }), "MouseDown focuses the named field after list processing.");
-            Assert.That(focus.ActiveControlName, Is.EqualTo("ConfigureGroupName_test"));
-
-            routedNames.Clear();
-            var mouseUp = new Event { type = EventType.MouseUp, mousePosition = new Vector2(40f, 35f), button = 0 };
-            focus.BeginEvent(mouseUp);
-            focus.TrackField("ConfigureGroupName_test", rect, mouseUp);
-            focus.Restore(routedNames.Add);
-            Assert.That(routedNames, Is.EqualTo(new[] { "ConfigureGroupName_test" }), "MouseUp restores field focus after ReorderableList handling.");
-
-            routedNames.Clear();
-            var key = new Event { type = EventType.KeyDown, keyCode = KeyCode.A };
-            focus.BeginEvent(key);
-            focus.TrackField("ConfigureGroupName_test", rect, key);
-            focus.Restore(routedNames.Add);
-            Assert.That(routedNames, Is.EqualTo(new[] { "ConfigureGroupName_test" }), "Keyboard editing retains the named field focus.");
-
-            routedNames.Clear();
-            var outside = new Event { type = EventType.MouseDown, mousePosition = new Vector2(240f, 35f), button = 0 };
-            focus.BeginEvent(outside);
-            focus.TrackField("ConfigureGroupName_test", rect, outside);
-            focus.Restore(routedNames.Add);
-            Assert.That(routedNames, Is.Empty, "Clicking elsewhere releases focus for normal focus-loss commit.");
-            Assert.That(focus.ActiveControlName, Is.Null);
-
-            var refocus = new Event { type = EventType.MouseDown, mousePosition = new Vector2(40f, 35f), button = 0 };
-            focus.BeginEvent(refocus);
-            focus.TrackField("ConfigureGroupName_test", rect, refocus);
-            focus.Restore(routedNames.Add);
-            routedNames.Clear();
-            var tab = new Event { type = EventType.KeyDown, keyCode = KeyCode.Tab };
-            focus.BeginEvent(tab);
-            focus.TrackField("ConfigureGroupName_test", rect, tab);
-            focus.Restore(routedNames.Add);
-            Assert.That(routedNames, Is.Empty, "Tab releases the name field for native keyboard navigation.");
-        }
-
-        [Test]
         public void ReferencePresentationDistinguishesNoneMissingValidAndClearUndo()
         {
             var emptyOption = new PresetOption { name = "Empty target" };
             emptyOption.targetIds.Add("");
+            emptyOption.targetIds.Add("");
             choices.options.Add(emptyOption);
             Assert.That(ObjectReferencePresentation.Source(settings).state, Is.EqualTo(ObjectReferenceState.None));
             Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 0).state, Is.EqualTo(ObjectReferenceState.None));
+            Assert.That(ObjectReferencePresentation.FieldLabel(ObjectReferencePresentation.Target(settings, emptyOption, 1), null), Is.EqualTo("None"));
+            Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 1).visible, Is.False,
+                "An intentionally empty target has no warning or information message.");
 
             const string unresolvedId = "GlobalObjectId_V1-1-00000000000000000000000000000000-0-0";
             settings.avatarRootId = unresolvedId;
             emptyOption.targetIds[0] = unresolvedId;
+            Assert.That(emptyOption.targetIds[1], Is.Empty, "The host fixture's second target remains intentionally empty.");
             var missingSource = ObjectReferencePresentation.Source(settings);
             var missingTarget = ObjectReferencePresentation.Target(settings, emptyOption, 0);
             Assert.That(missingSource.state, Is.EqualTo(ObjectReferenceState.Missing));
             Assert.That(missingSource.message, Is.EqualTo("The source avatar is missing. Select another avatar or clear the field."));
+            Assert.That(missingSource.visible, Is.True);
             Assert.That(missingTarget.state, Is.EqualTo(ObjectReferenceState.Missing));
             Assert.That(missingTarget.message, Is.EqualTo("The target object is missing. Select another object or clear the field."));
+            Assert.That(missingTarget.visible, Is.True);
             Assert.That(missingSource.canClear && missingTarget.canClear, Is.True);
+            Assert.That(ObjectReferencePresentation.FieldLabel(missingSource, null), Is.EqualTo("Missing"));
+            Assert.That(ObjectReferencePresentation.FieldLabel(missingTarget, null), Is.EqualTo("Missing"));
+            var missingFieldRect = new Rect(20f, 30f, 100f, 18f);
+            var missingLabelRect = ObjectReferencePresentation.MissingLabelRect(missingFieldRect);
+            Assert.That(missingLabelRect.width, Is.LessThan(missingFieldRect.width), "The picker button area remains unobscured for reassignment.");
+            Assert.That(missingLabelRect.xMax, Is.LessThan(missingFieldRect.xMax));
+            Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 1).state, Is.EqualTo(ObjectReferenceState.None));
+            Assert.That(ObjectReferencePresentation.FieldLabel(ObjectReferencePresentation.Target(settings, emptyOption, 1), null), Is.EqualTo("None"));
             Assert.That(settings.avatarRootId, Is.EqualTo(unresolvedId), "Missing saved identities remain intact until explicitly cleared.");
             Assert.That(emptyOption.targetIds[0], Is.EqualTo(unresolvedId));
 
@@ -512,6 +479,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 emptyOption.targetIds[0] = validId;
                 Assert.That(ObjectReferencePresentation.Source(settings).state, Is.EqualTo(ObjectReferenceState.Valid));
                 Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 0).state, Is.EqualTo(ObjectReferenceState.Valid));
+                Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 1).state, Is.EqualTo(ObjectReferenceState.None));
 
                 Undo.ClearAll();
                 settings.avatarRootId = unresolvedId;
@@ -523,10 +491,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 0).state, Is.EqualTo(ObjectReferenceState.None));
                 Assert.That(settings.avatarRootId, Is.Empty);
                 Assert.That(emptyOption.targetIds[0], Is.Empty);
+                Assert.That(emptyOption.targetIds[1], Is.Empty, "Clearing one missing target leaves the separate empty target intact.");
                 Undo.FlushUndoRecordObjects();
                 Undo.PerformUndo();
                 Assert.That(ObjectReferencePresentation.Source(settings).state, Is.EqualTo(ObjectReferenceState.Missing));
                 Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 0).state, Is.EqualTo(ObjectReferenceState.Missing));
+                Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 1).state, Is.EqualTo(ObjectReferenceState.None));
             }
             finally
             {

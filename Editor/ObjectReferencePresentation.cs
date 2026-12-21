@@ -32,6 +32,20 @@ namespace UdonWorks.AvatarPresetUploader
 
     internal static class ObjectReferencePresentation
     {
+        internal static string FieldLabel(ObjectReferenceNotice notice, UnityEngine.Object displayedObject)
+        {
+            if (notice.state == ObjectReferenceState.Missing || notice.state == ObjectReferenceState.LostSessionOnly)
+                return "Missing";
+            return displayedObject == null ? "None" : displayedObject.name;
+        }
+
+        internal static Rect MissingLabelRect(Rect objectFieldRect)
+        {
+            const float pickerWidth = 18f;
+            return new Rect(objectFieldRect.x, objectFieldRect.y,
+                Mathf.Max(1f, objectFieldRect.width - pickerWidth), objectFieldRect.height);
+        }
+
         internal static ObjectReferenceNotice Source(AvatarPresetSettings settings)
         {
             if (settings.HasTransientAvatarRoot)
