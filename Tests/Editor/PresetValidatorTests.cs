@@ -714,19 +714,18 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [TestCase(1200f, 800f)]
         public void CombinationListsFitAvailableHeightWithFiltersAndDetail(float width, float height)
         {
-            const float contentTop = 112f;
-            var expanded = PrototypeLayout.Combinations(width, height, contentTop, true, true, true, 8);
+            var expanded = PrototypeLayout.Combinations(width, height - 112f, true, true, true, 8);
             Assert.That(expanded.bodyHeight, Is.GreaterThan(0));
             Assert.That(expanded.detailHeight, Is.GreaterThan(0));
             Assert.That(expanded.pendingListHeight, Is.GreaterThan(0));
             Assert.That(expanded.regularListHeight, Is.GreaterThan(0));
-            Assert.That(contentTop + expanded.bodyHeight + expanded.detailHeight + 8, Is.LessThanOrEqualTo(height + .01f));
+            Assert.That(expanded.bodyHeight + expanded.detailHeight + 8, Is.LessThanOrEqualTo(height - 112f + .01f));
 
-            var collapsedFilters = PrototypeLayout.Combinations(width, height, contentTop, false, true, true, 8);
+            var collapsedFilters = PrototypeLayout.Combinations(width, height - 112f, false, true, true, 8);
             Assert.That(collapsedFilters.filterWidth, Is.LessThan(expanded.filterWidth));
             Assert.That(collapsedFilters.pendingListHeight + collapsedFilters.regularListHeight, Is.EqualTo(expanded.pendingListHeight + expanded.regularListHeight).Within(.01f));
 
-            var collapsedPending = PrototypeLayout.Combinations(width, height, contentTop, true, false, false, 8);
+            var collapsedPending = PrototypeLayout.Combinations(width, height - 112f, true, false, false, 8);
             Assert.That(collapsedPending.pendingListHeight, Is.Zero);
             Assert.That(collapsedPending.regularListHeight, Is.GreaterThan(expanded.regularListHeight));
             var rowViewport = PrototypeLayout.PublishRows(width, 300);

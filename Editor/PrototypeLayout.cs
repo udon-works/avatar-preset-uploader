@@ -1,3 +1,4 @@
+using UnityEditor;
 using UnityEngine;
 
 namespace UdonWorks.AvatarPresetUploader
@@ -13,10 +14,15 @@ namespace UdonWorks.AvatarPresetUploader
 
     public static class PrototypeLayout
     {
-        public static CombinationLayoutMetrics Combinations(float width, float height, float contentTop, bool filtersExpanded, bool hasDetail, bool pendingExpanded, int pendingCount)
+        public static Rect ReserveContentRect()
+        {
+            return GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+        }
+
+        public static CombinationLayoutMetrics Combinations(float width, float height, bool filtersExpanded, bool hasDetail, bool pendingExpanded, int pendingCount)
         {
             float detail = hasDetail ? Mathf.Min(142, Mathf.Max(112, height * .23f)) : 0;
-            float body = Mathf.Max(0, height - contentTop - detail - 8);
+            float body = Mathf.Max(0, height - detail - 8);
             float filter = filtersExpanded ? Mathf.Clamp(width * .29f, 165, 260) : 32;
             float lists = Mathf.Max(0, body - 54 - (pendingCount > 0 ? 22 : 0));
             float pending = pendingCount > 0 && pendingExpanded ? lists * .5f : 0;
