@@ -10,6 +10,7 @@ The next milestone is an interactive UI/UX prototype in Unity 2022.3.22f1. Simul
 
 - Use one source avatar or prefab. Register feature groups, options and their target objects; configure mutual exclusion constraints.
 - Make the Group > Option > Target parent-child hierarchy visually explicit. Use distinct group and option boundaries, nested indentation and consistent spacing so each target's owning option and group are immediately identifiable. Group and Option sections are independently collapsible. Use the available editor width effectively; avoid unnecessary horizontal margins and unused space.
+- Edit group and option names inline in their rows with native delayed text fields. Commit on Enter or focus loss, cancel with Escape, and support Undo/Redo while preserving native reorder handles.
 - Group types: Choose One (zero or one option) and Multiple Allowed (zero or more). Remove Always Included; leave common features unregistered instead.
 - Generate every valid combination automatically, respecting group cardinality and exclusions. No manual preset creation is required.
 - Use stable option/group identifiers rather than display names for combination identity. Generate names automatically and allow overrides. Preserve historical names and Blueprint IDs when combinations disappear.

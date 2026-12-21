@@ -27,13 +27,12 @@ namespace UdonWorks.AvatarPresetUploader
         List<FeatureGroup> configureGroupView;
         readonly Dictionary<string, ReorderableList> configureOptionLists = new Dictionary<string, ReorderableList>();
         readonly Dictionary<string, List<PresetOption>> configureOptionViews = new Dictionary<string, List<PresetOption>>();
+        readonly Dictionary<string, Rect> configureGroupHandleRows = new Dictionary<string, Rect>();
+        readonly Dictionary<string, Rect> configureOptionHandleRows = new Dictionary<string, Rect>();
+        readonly Dictionary<string, Rect> configureOptionContentRects = new Dictionary<string, Rect>();
         Action queuedConfigureChange;
         Action queuedConfigureAfterChange;
         string queuedConfigureLabel;
-        Rect queuedNameEditorRect;
-        string queuedNameEditorTitle;
-        string queuedNameEditorInitialValue;
-        Action<string> queuedNameEditorCommit;
         float configureListWidth;
         readonly CombinationThumbnailCache thumbnails = new CombinationThumbnailCache();
         CombinationPreviewStage previewStage;
@@ -77,6 +76,7 @@ namespace UdonWorks.AvatarPresetUploader
             Undo.RecordObject(settings, "Promote saved scene references");
             settings.PromoteSceneReferences(scene);
             CombinationEngine.Reconcile(settings);
+            RefreshConfigureListViews();
             EditorUtility.SetDirty(settings);
             ScheduleSave();
             Repaint();
@@ -158,8 +158,14 @@ namespace UdonWorks.AvatarPresetUploader
             configureListWidth = position.width - 22f;
             Rect groupListRect = GUILayoutUtility.GetRect(10, configureGroupList.GetHeight(), GUILayout.ExpandWidth(true));
             configureListWidth = groupListRect.width;
-            configureGroupList.DoList(groupListRect);
-            OpenQueuedNameEditor();
+            configureGroupHandleRows.Clear();
+            configureOptionHandleRows.Clear();
+            configureOptionContentRects.Clear();
+            // ReorderableList consumes left clicks across its whole list rect before its rows finish drawing.
+            // Keep its input area on the native handle rails and draw row controls outside that area.
+            configureGroupList.DoList(new Rect(groupListRect.x, groupListRect.y,
+                ReorderableList.Defaults.dragHandleWidth, groupListRect.height));
+            DrawConfigureContents(groupListRect);
             ApplyQueuedConfigureChange();
             EditorGUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
@@ -219,14 +225,9 @@ namespace UdonWorks.AvatarPresetUploader
         void RefreshConfigureListViews()
         {
             if (settings == null) return;
-            if (configureGroupList == null)
-            {
-                configureGroupView = new List<FeatureGroup>();
-                configureGroupList = CreateGroupList(configureGroupView);
-            }
+            if (configureGroupView == null) configureGroupView = new List<FeatureGroup>();
             configureGroupView.Clear();
             configureGroupView.AddRange(settings.groups);
-            configureGroupList.list = configureGroupView;
 
             var liveGroupIds = new HashSet<string>(settings.groups.Select(group => group.id));
             foreach (string staleId in configureOptionLists.Keys.Where(id => !liveGroupIds.Contains(id)).ToArray())
@@ -241,9 +242,7 @@ namespace UdonWorks.AvatarPresetUploader
                 if (!configureOptionLists.TryGetValue(group.id, out list))
                 {
                     view = new List<PresetOption>();
-                    list = CreateOptionList(group.id, view);
                     configureOptionViews.Add(group.id, view);
-                    configureOptionLists.Add(group.id, list);
                 }
                 else
                 {
@@ -251,8 +250,11 @@ namespace UdonWorks.AvatarPresetUploader
                 }
                 view.Clear();
                 view.AddRange(group.options);
-                list.list = view;
+                // Unity 2022.3 exposes no public ReorderableList cache invalidation API.
+                // Recreate each keyed list after undo/reload or structural/height changes.
+                configureOptionLists[group.id] = CreateOptionList(group.id, view);
             }
+            configureGroupList = CreateGroupList(configureGroupView);
         }
 
         ReorderableList CreateGroupList(List<FeatureGroup> view)
@@ -264,7 +266,7 @@ namespace UdonWorks.AvatarPresetUploader
             list.elementHeightCallback = GroupElementHeight;
             list.drawElementBackgroundCallback = (rect, index, active, focused) => { };
             list.drawNoneElementCallback = rect => { };
-            list.drawElementCallback = DrawGroupElement;
+            list.drawElementCallback = CaptureGroupHandleRow;
             list.onReorderCallbackWithDetails = (reordered, oldIndex, newIndex) =>
             {
                 if (oldIndex != newIndex)
@@ -295,7 +297,7 @@ namespace UdonWorks.AvatarPresetUploader
                     !collapsedConfigureOptions.Contains(option.id));
             };
             list.drawElementBackgroundCallback = (rect, index, active, focused) => { };
-            list.drawElementCallback = (rect, index, active, focused) => DrawOptionElement(groupId, view, rect, index);
+            list.drawElementCallback = (rect, index, active, focused) => CaptureOptionHandleRow(view, rect, index);
             list.onReorderCallbackWithDetails = (reordered, oldIndex, newIndex) =>
             {
                 var group = settings.FindGroup(groupId);
@@ -315,10 +317,59 @@ namespace UdonWorks.AvatarPresetUploader
                 optionsHeight, expanded) + ConfigureListLayout.GroupInterItemGap;
         }
 
-        void DrawGroupElement(Rect rect, int index, bool active, bool focused)
+        void CaptureGroupHandleRow(Rect rect, int index, bool active, bool focused)
         {
             if (index < 0 || index >= configureGroupView.Count) return;
             var group = configureGroupView[index];
+            configureGroupHandleRows[group.id] = rect;
+        }
+
+        void CaptureOptionHandleRow(List<PresetOption> view, Rect rect, int index)
+        {
+            if (index < 0 || index >= view.Count) return;
+            configureOptionHandleRows[view[index].id] = rect;
+        }
+
+        void DrawConfigureContents(Rect listRect)
+        {
+            foreach (var group in configureGroupView)
+            {
+                Rect groupRow;
+                if (!configureGroupHandleRows.TryGetValue(group.id, out groupRow)) continue;
+                float rowHeight = GroupElementHeight(configureGroupView.IndexOf(group));
+                var contentRect = new Rect(listRect.x + ReorderableList.Defaults.dragHandleWidth,
+                    groupRow.y, listRect.width - ReorderableList.Defaults.dragHandleWidth, rowHeight);
+                DrawGroupElementContent(contentRect, group);
+            }
+
+            foreach (var group in configureGroupView)
+            {
+                Rect optionsRect;
+                if (!configureOptionContentRects.TryGetValue(group.id, out optionsRect)) continue;
+                var optionsList = configureOptionLists[group.id];
+                optionsList.DoList(new Rect(optionsRect.x, optionsRect.y,
+                    ReorderableList.Defaults.dragHandleWidth, optionsList.GetHeight()));
+            }
+
+            foreach (var group in configureGroupView)
+            {
+                Rect optionsRect;
+                if (!configureOptionContentRects.TryGetValue(group.id, out optionsRect)) continue;
+                var view = configureOptionViews[group.id];
+                foreach (var option in view)
+                {
+                    Rect optionRow;
+                    if (!configureOptionHandleRows.TryGetValue(option.id, out optionRow)) continue;
+                    var optionContentRect = new Rect(optionsRect.x + ReorderableList.Defaults.dragHandleWidth,
+                        optionRow.y, optionsRect.width - ReorderableList.Defaults.dragHandleWidth - ReorderableList.Defaults.padding,
+                        optionRow.height);
+                    DrawOptionElementContent(group.id, view, optionContentRect, option);
+                }
+            }
+        }
+
+        void DrawGroupElementContent(Rect rect, FeatureGroup group)
+        {
             float line = EditorGUIUtility.singleLineHeight;
             float spacing = EditorGUIUtility.standardVerticalSpacing;
             bool expanded = !collapsedConfigureGroups.Contains(group.id);
@@ -334,7 +385,7 @@ namespace UdonWorks.AvatarPresetUploader
             if (nextExpanded != expanded)
             {
                 if (nextExpanded) collapsedConfigureGroups.Remove(group.id); else collapsedConfigureGroups.Add(group.id);
-                GUI.changed = true;
+                RebuildConfigureGroupList();
             }
             x += 17;
             if (groupNameFieldStyle == null)
@@ -344,16 +395,9 @@ namespace UdonWorks.AvatarPresetUploader
             var removeRect = new Rect(box.xMax - 6 - removeWidth, y, removeWidth, line);
             var modeRect = new Rect(removeRect.x - spacing - modeWidth, y, modeWidth, line);
             var nameRect = new Rect(x, y, Mathf.Max(60, modeRect.x - spacing - x), line);
-            if (GUI.Button(nameRect, group.name, groupNameFieldStyle))
-            {
-                string groupId = group.id;
-                QueueNameEditor(nameRect, "Rename group", group.name, value =>
-                {
-                    var current = settings.FindGroup(groupId);
-                    if (current != null && !string.Equals(current.name, value, StringComparison.Ordinal))
-                        CommitConfiguration("Rename group", () => current.name = value);
-                });
-            }
+            string nextName = ConfigureNameField.Draw(nameRect, "ConfigureGroupName_" + group.id, group.name, groupNameFieldStyle);
+            if (!string.Equals(nextName, group.name, StringComparison.Ordinal))
+                CommitConfiguration("Rename group", () => group.name = nextName);
             int nextMode = EditorGUI.Popup(modeRect, (int)group.mode, GroupModeOptions);
             if (nextMode != (int)group.mode)
                 CommitConfiguration("Change group selection mode", () => group.mode = (GroupMode)nextMode);
@@ -368,7 +412,7 @@ namespace UdonWorks.AvatarPresetUploader
             float optionsX = box.x + 12;
             float optionsY = y + line + spacing;
             var optionsRect = new Rect(optionsX, optionsY, box.xMax - 6 - optionsX, optionsHeight);
-            optionsList.DoList(optionsRect);
+            configureOptionContentRects[group.id] = optionsRect;
 
             float addX = optionsX + ReorderableList.Defaults.dragHandleWidth + 17;
             var addOptionRect = new Rect(addX, optionsRect.yMax + spacing,
@@ -377,10 +421,8 @@ namespace UdonWorks.AvatarPresetUploader
                 QueueConfigureChange("Add option", () => group.options.Add(new PresetOption()));
         }
 
-        void DrawOptionElement(string groupId, List<PresetOption> view, Rect rect, int index)
+        void DrawOptionElementContent(string groupId, List<PresetOption> view, Rect rect, PresetOption option)
         {
-            if (index < 0 || index >= view.Count) return;
-            var option = view[index];
             float line = EditorGUIUtility.singleLineHeight;
             float spacing = EditorGUIUtility.standardVerticalSpacing;
             bool expanded = !collapsedConfigureOptions.Contains(option.id);
@@ -390,23 +432,16 @@ namespace UdonWorks.AvatarPresetUploader
             if (nextExpanded != expanded)
             {
                 if (nextExpanded) collapsedConfigureOptions.Remove(option.id); else collapsedConfigureOptions.Add(option.id);
-                GUI.changed = true;
+                RebuildConfigureOptionList(groupId);
             }
             x += 17;
             float removeWidth = 22;
             var removeRect = new Rect(rect.xMax - removeWidth, y, removeWidth, line);
             var targetCountRect = new Rect(removeRect.x - spacing - 58, y, 58, line);
             var nameRect = new Rect(x, y, Mathf.Max(60, targetCountRect.x - spacing - x), line);
-            if (GUI.Button(nameRect, option.name, EditorStyles.textField))
-            {
-                string optionId = option.id;
-                QueueNameEditor(nameRect, "Rename option", option.name, value =>
-                {
-                    var current = settings.FindOption(optionId);
-                    if (current != null && !string.Equals(current.name, value, StringComparison.Ordinal))
-                        CommitConfiguration("Rename option", () => current.name = value);
-                });
-            }
+            string nextName = ConfigureNameField.Draw(nameRect, "ConfigureOptionName_" + option.id, option.name);
+            if (!string.Equals(nextName, option.name, StringComparison.Ordinal))
+                CommitConfiguration("Rename option", () => option.name = nextName);
             EditorGUI.LabelField(targetCountRect, option.targetIds.Count + (option.targetIds.Count == 1 ? " target" : " targets"), EditorStyles.miniLabel);
             if (GUI.Button(removeRect, new GUIContent("−", "Remove option"), EditorStyles.miniButton))
                 QueueConfigureChange("Remove option", () => settings.FindGroup(groupId).options.Remove(option), () => collapsedConfigureOptions.Remove(option.id));
@@ -449,6 +484,24 @@ namespace UdonWorks.AvatarPresetUploader
             var addTargetRect = new Rect(rect.x + targetIndent, targetY, 68, line);
             if (GUI.Button(addTargetRect, "+ Target", EditorStyles.miniButton))
                 QueueConfigureChange("Add target", () => option.targetIds.Add(""));
+        }
+
+        void RebuildConfigureGroupList()
+        {
+            int selectedIndex = configureGroupList.selectedIndices.Count == 0 ? -1 : configureGroupList.index;
+            configureGroupList = CreateGroupList(configureGroupView);
+            if (selectedIndex >= 0 && selectedIndex < configureGroupView.Count) configureGroupList.index = selectedIndex;
+            Repaint();
+        }
+
+        void RebuildConfigureOptionList(string groupId)
+        {
+            List<PresetOption> view;
+            if (!configureOptionViews.TryGetValue(groupId, out view)) return;
+            var list = CreateOptionList(groupId, view);
+            configureOptionLists[groupId] = list;
+            RebuildConfigureGroupList();
+            Repaint();
         }
 
         void QueueConfigureChange(string label, Action change, Action afterChange = null)
@@ -500,25 +553,11 @@ namespace UdonWorks.AvatarPresetUploader
                     ? "Selection was not saved. The previous reference was kept."
                     : reason + " The previous reference was kept."));
             }
-            else thumbnails.Invalidate();
-        }
-
-        void QueueNameEditor(Rect rect, string title, string initialValue, Action<string> commit)
-        {
-            queuedNameEditorRect = rect;
-            queuedNameEditorTitle = title;
-            queuedNameEditorInitialValue = initialValue;
-            queuedNameEditorCommit = commit;
-        }
-
-        void OpenQueuedNameEditor()
-        {
-            if (queuedNameEditorCommit == null) return;
-            var content = new ConfigureNamePopupContent(queuedNameEditorTitle, queuedNameEditorInitialValue, queuedNameEditorCommit);
-            PopupWindow.Show(queuedNameEditorRect, content);
-            queuedNameEditorCommit = null;
-            queuedNameEditorTitle = null;
-            queuedNameEditorInitialValue = null;
+            else
+            {
+                thumbnails.Invalidate();
+                RefreshConfigureListViews();
+            }
         }
 
         void DrawSourceReferenceNotice(ObjectReferenceNotice notice)
