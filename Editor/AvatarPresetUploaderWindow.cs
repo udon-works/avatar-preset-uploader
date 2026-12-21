@@ -94,7 +94,8 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 var g = settings.groups[gi]; EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal();
                 bool groupOpen = !collapsedConfigureGroups.Contains(g.id);
-                bool groupNext = EditorGUILayout.Foldout(groupOpen, "", true, GUILayout.Width(14));
+                Rect groupFoldoutRect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight, GUILayout.Width(14));
+                bool groupNext = EditorGUI.Foldout(groupFoldoutRect, groupOpen, GUIContent.none, true);
                 if (groupNext != groupOpen) { if (groupNext) collapsedConfigureGroups.Remove(g.id); else collapsedConfigureGroups.Add(g.id); }
                 g.name = EditorGUILayout.TextField("Group", g.name); g.mode = (GroupMode)EditorGUILayout.EnumPopup(g.mode, GUILayout.Width(150));
                 if (GUILayout.Button("↑", GUILayout.Width(26)) && gi > 0) { settings.groups.RemoveAt(gi); settings.groups.Insert(gi - 1, g); Save("Move group up"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); break; }
@@ -106,7 +107,8 @@ namespace UdonWorks.AvatarPresetUploader
                 {
                     var o = g.options[oi]; EditorGUILayout.BeginHorizontal(); GUILayout.Space(18); EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal();
                     bool optionOpen = !collapsedConfigureOptions.Contains(o.id);
-                    bool optionNext = EditorGUILayout.Foldout(optionOpen, "", true, GUILayout.Width(14));
+                    Rect optionFoldoutRect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight, GUILayout.Width(14));
+                    bool optionNext = EditorGUI.Foldout(optionFoldoutRect, optionOpen, GUIContent.none, true);
                     if (optionNext != optionOpen) { if (optionNext) collapsedConfigureOptions.Remove(o.id); else collapsedConfigureOptions.Add(o.id); }
                     o.name = EditorGUILayout.TextField("Option", o.name);
                     if (GUILayout.Button("Remove", GUILayout.Width(62))) { var oldNames = CombinationEngine.CaptureHistoricalNames(settings); g.options.RemoveAt(oi); CombinationEngine.Reconcile(settings); CombinationEngine.RestoreHistoricalNames(settings, oldNames); Save("Remove option"); EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); EditorGUILayout.EndHorizontal(); break; }
