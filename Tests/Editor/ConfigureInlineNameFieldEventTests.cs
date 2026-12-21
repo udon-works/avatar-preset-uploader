@@ -18,8 +18,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal readonly Dictionary<string, Rect> optionRows = new Dictionary<string, Rect>();
         internal readonly Dictionary<string, Rect> nameRects = new Dictionary<string, Rect>();
         internal readonly List<string> eventTrace = new List<string>();
+        internal readonly List<int> focusedControlIds = new List<int>();
         internal string focusedName;
-        internal Rect outsideRect;
+        internal Rect blankRect;
         readonly List<FeatureGroup> groupView = new List<FeatureGroup>();
         readonly Dictionary<string, List<PresetOption>> optionViews = new Dictionary<string, List<PresetOption>>();
         readonly Dictionary<string, ReorderableList> optionLists = new Dictionary<string, ReorderableList>();
@@ -57,9 +58,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 if (!groupRows.TryGetValue(group.id, out row)) continue;
                 DrawGroupContent(group, row);
             }
-            outsideRect = new Rect(12f, position.height - 34f, 120f, 24f);
-            GUI.Button(outsideRect, "Outside control");
+            blankRect = new Rect(400f, position.height - 34f, 120f, 24f);
+            ConfigureNameField.FinishConfigureEvent();
             focusedName = GUI.GetNameOfFocusedControl();
+            if (!string.IsNullOrEmpty(focusedName)) focusedControlIds.Add(GUIUtility.keyboardControl);
             string trace = Event.current.rawType + "/" + Event.current.type + " focused=" + focusedName +
                 " keyboard=" + GUIUtility.keyboardControl + " hot=" + GUIUtility.hotControl +
                 " groupList=" + groupList.HasKeyboardControl();
@@ -124,6 +126,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         void DrawGroupContent(FeatureGroup group, Rect handleRect)
         {
+            ConfigureNameField.DrawGroupBoundary(new Rect(handleRect.x, handleRect.y, position.width - 4f, handleRect.height));
             var nameRect = new Rect(ReorderableList.Defaults.dragHandleWidth + 18f,
                 handleRect.y + ConfigureListLayout.GroupVerticalInset,
                 position.width - ReorderableList.Defaults.dragHandleWidth - 220f, Line);
@@ -195,8 +198,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return TypeCharacter(window, 'A', groupControl);
                 yield return TypeCharacter(window, 'B', groupControl);
                 Assert.That(window.focusedName, Is.EqualTo(groupControl), "Keyboard focus remains on the inline group field across frames.\n" + TraceMessage(window));
+                Assert.That(window.focusedControlIds.Count, Is.GreaterThan(1), TraceMessage(window));
+                Assert.That(window.focusedControlIds.Distinct().Count(), Is.EqualTo(1), "The named inline field keeps one control ID across repaint and input events.\n" + TraceMessage(window));
+                Assert.That(window.focusedControlIds[0], Is.GreaterThan(0), TraceMessage(window));
                 yield return Press(window, KeyCode.Return);
                 Assert.That(settings.FindGroup(first.id).name, Is.EqualTo("FirstAB"), TraceMessage(window));
+                Assert.That(window.focusedName, Is.Empty, "Enter commits and clears inline name focus.\n" + TraceMessage(window));
                 Undo.PerformUndo();
                 Assert.That(settings.FindGroup(first.id).name, Is.EqualTo("First"), TraceMessage(window));
                 Undo.PerformRedo();
@@ -209,6 +216,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return TypeCharacter(window, 'Y', optionControl);
                 yield return ClickOutside(window);
                 Assert.That(settings.FindOption(firstOption.id).name, Is.EqualTo("First optionXY"), TraceMessage(window));
+                Assert.That(window.focusedName, Is.Empty, "An unconsumed blank-area click commits and clears inline name focus.\n" + TraceMessage(window));
                 Undo.PerformUndo();
                 Assert.That(settings.FindOption(firstOption.id).name, Is.EqualTo("First option"), TraceMessage(window));
                 Undo.PerformRedo();
@@ -219,6 +227,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return TypeCharacter(window, 'Z', optionControl);
                 yield return Press(window, KeyCode.Escape);
                 Assert.That(settings.FindOption(firstOption.id).name, Is.EqualTo("First optionXY"), "Escape cancels the inline draft.\n" + TraceMessage(window));
+                Assert.That(window.focusedName, Is.Empty, "Escape clears inline name focus.\n" + TraceMessage(window));
+
+                yield return ClickField(window, "ConfigureGroupName_" + second.id);
+                yield return TypeCharacter(window, 'Q', "ConfigureGroupName_" + second.id);
+                yield return ClickField(window, "ConfigureOptionName_" + firstOption.id);
+                Assert.That(settings.FindGroup(second.id).name, Is.EqualTo("SecondQ"), "Clicking another name commits the previous field.\n" + TraceMessage(window));
+                Assert.That(window.focusedName, Is.EqualTo("ConfigureOptionName_" + firstOption.id), "The newly clicked name receives focus.\n" + TraceMessage(window));
+                yield return Press(window, KeyCode.Escape);
 
                 yield return DragRow(window, window.groupRows[second.id], window.groupRows[first.id]);
                 Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { second.id, first.id }), "Group reordering commits from the native drag handles.\n" + TraceMessage(window));
@@ -273,7 +289,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         static IEnumerator ClickOutside(ConfigureInlineNameEventWindow window)
         {
-            var point = window.outsideRect.center;
+            var point = window.blankRect.center;
             yield return SendMouse(window, EventType.MouseDown, point, Vector2.zero);
             yield return SendMouse(window, EventType.MouseUp, point, Vector2.zero);
             yield return null;

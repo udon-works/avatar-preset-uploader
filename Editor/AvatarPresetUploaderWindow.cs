@@ -125,7 +125,11 @@ namespace UdonWorks.AvatarPresetUploader
             TabLabels[1] = "2. Combinations" + (pendingCount > 0 ? " (" + pendingCount + ")" : "");
             tab = GUILayout.Toolbar(tab, TabLabels, GUILayout.Height(26)); if (oldTab != tab && tab != 1) ClosePreview();
             float contentTop = GUILayoutUtility.GetLastRect().yMax + 4;
-            if (tab == 0) DrawConfigure();
+            if (tab == 0)
+            {
+                DrawConfigure();
+                ConfigureNameField.FinishConfigureEvent();
+            }
             else
             {
                 EditorGUI.BeginChangeCheck();
@@ -377,7 +381,7 @@ namespace UdonWorks.AvatarPresetUploader
             float optionsHeight = expanded ? optionsList.GetHeight() : 0f;
             float contentHeight = ConfigureListLayout.GroupHeight(line, spacing, optionsHeight, expanded);
             var box = new Rect(rect.x, rect.y, rect.width, contentHeight);
-            if (Event.current.type == EventType.Repaint) GUI.Box(box, GUIContent.none, EditorStyles.helpBox);
+            ConfigureNameField.DrawGroupBoundary(box);
 
             float x = box.x + 6;
             float y = box.y + ConfigureListLayout.GroupVerticalInset;

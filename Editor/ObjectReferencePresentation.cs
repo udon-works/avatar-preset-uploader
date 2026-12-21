@@ -95,8 +95,13 @@ namespace UdonWorks.AvatarPresetUploader
 
         internal static float HelpBoxHeight(ObjectReferenceNotice notice, float width)
         {
+            return HelpBoxHeight(notice, width, EditorStyles.helpBox);
+        }
+
+        internal static float HelpBoxHeight(ObjectReferenceNotice notice, float width, GUIStyle style)
+        {
             return notice.visible
-                ? EditorStyles.helpBox.CalcHeight(new GUIContent(notice.message), Mathf.Max(1f, width))
+                ? style.CalcHeight(new GUIContent(notice.message), Mathf.Max(1f, width))
                 : 0f;
         }
 

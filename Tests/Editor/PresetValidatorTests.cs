@@ -425,8 +425,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             float wideWidth = ConfigureListLayout.TargetNoticeWidth(1190f);
             var missing = new ObjectReferenceNotice(ObjectReferenceState.Missing,
                 "The target object is missing. Select another object or clear the field.", MessageType.Warning, true);
-            float narrowNoticeHeight = ObjectReferencePresentation.HelpBoxHeight(missing, narrowWidth);
-            float wideNoticeHeight = ObjectReferencePresentation.HelpBoxHeight(missing, wideWidth);
+            var testHelpBoxStyle = new GUIStyle { wordWrap = true };
+            float narrowNoticeHeight = ObjectReferencePresentation.HelpBoxHeight(missing, narrowWidth, testHelpBoxStyle);
+            float wideNoticeHeight = ObjectReferencePresentation.HelpBoxHeight(missing, wideWidth, testHelpBoxStyle);
             Assert.That(narrowNoticeHeight, Is.GreaterThan(0f));
             Assert.That(narrowNoticeHeight, Is.GreaterThanOrEqualTo(wideNoticeHeight));
         }
