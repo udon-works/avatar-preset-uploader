@@ -300,8 +300,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 var target = new GameObject("Configure test target");
                 try
                 {
-                    ConfigureEditorActions.Commit(settings, "Set target", () => a.targetIds.Add(AvatarPresetSettings.GetObjectId(target)));
-                    Assert.That(settings.FindOption(a.id).targetIds, Does.Contain(AvatarPresetSettings.GetObjectId(target)));
+                    ConfigureEditorActions.Commit(settings, "Add target", () => a.targetIds.Add(""));
+                    ConfigureEditorActions.Commit(settings, "Set target", () =>
+                    {
+                        string reason;
+                        Assert.That(settings.SetOptionTarget(a, 0, target, out reason), Is.True, reason);
+                    });
+                    Assert.That(a.targetIds[0], Is.Empty, "An unsaved scene target must not write a misleading GlobalObjectId.");
+                    Assert.That(settings.GetOptionTarget(a, 0), Is.SameAs(target));
                     Assert.That(DemoPipeline.HasWork(settings), Is.False);
                 }
                 finally { Object.DestroyImmediate(target); }
@@ -397,12 +403,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         {
             const float line = 18f;
             const float spacing = 2f;
-            float collapsedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, false);
-            float expandedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, true);
+            float collapsedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, 0, false);
+            float expandedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, 0, true);
             Assert.That(collapsedOption, Is.EqualTo(line));
             Assert.That(expandedOption, Is.EqualTo(line + spacing + 3 * (line + spacing) + line + spacing));
             Assert.That(expandedOption, Is.GreaterThan(collapsedOption));
-            float oneTargetOption = ConfigureListLayout.OptionHeight(line, spacing, 1, true);
+            float oneTargetOption = ConfigureListLayout.OptionHeight(line, spacing, 1, 0, true);
             Assert.That(expandedOption - oneTargetOption, Is.EqualTo(2 * (line + spacing)));
 
             float collapsedGroup = ConfigureListLayout.GroupHeight(line, spacing, expandedOption, false);
@@ -410,6 +416,130 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(collapsedGroup, Is.EqualTo(line + ConfigureListLayout.GroupVerticalInset * 2f));
             Assert.That(expandedGroup, Is.EqualTo(line + spacing + expandedOption + spacing + line + ConfigureListLayout.GroupVerticalInset * 2f));
             Assert.That(expandedGroup, Is.GreaterThan(collapsedGroup));
+            Assert.That(ConfigureListLayout.OptionHeight(line, spacing, 1, 1, true),
+                Is.EqualTo(oneTargetOption + line + spacing), "Session/unresolved reference feedback occupies its own row.");
+        }
+
+        [Test]
+        public void SavedSceneAndPrefabReferencesRoundTripThroughGlobalObjectIds()
+        {
+            string scenePath;
+            var scene = OpenTestScene("ObjectIdScene", out scenePath);
+            string prefabPath = AssetDatabase.GenerateUniqueAssetPath("Assets/__APU_ObjectIdPrefab.prefab");
+            GameObject prefabSource = null;
+            try
+            {
+                var sceneObject = scene.GetRootGameObjects().First();
+                string sceneId = AvatarPresetSettings.GetObjectId(sceneObject);
+                Assert.That(sceneId, Is.Not.Empty);
+                Assert.That(AvatarPresetSettings.Resolve(sceneId) == sceneObject, Is.True);
+
+                prefabSource = new GameObject("Saved prefab reference test");
+                var savedPrefab = PrefabUtility.SaveAsPrefabAsset(prefabSource, prefabPath);
+                Assert.That(savedPrefab, Is.Not.Null);
+                string prefabId = AvatarPresetSettings.GetObjectId(savedPrefab);
+                Assert.That(prefabId, Is.Not.Empty);
+                Assert.That(AvatarPresetSettings.Resolve(prefabId) == savedPrefab, Is.True);
+            }
+            finally
+            {
+                if (prefabSource != null) Object.DestroyImmediate(prefabSource);
+                if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
+                AssetDatabase.DeleteAsset(scenePath);
+                AssetDatabase.DeleteAsset(prefabPath);
+            }
+        }
+
+        [Test]
+        public void UnsavedSceneReferencesRemainSessionOnlyUndoAndPromoteAfterSceneSave()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            string scenePath = AssetDatabase.GenerateUniqueAssetPath("Assets/__APU_TransientReference.unity");
+            var sceneObject = new GameObject("Session-only target");
+            SceneManager.MoveGameObjectToScene(sceneObject, scene);
+            a.targetIds.Add("");
+            string optionId = a.id;
+            Undo.ClearAll();
+            try
+            {
+                ConfigureEditorActions.Commit(settings, "Set session-only references", () =>
+                {
+                    Assert.That(settings.SetAvatarRoot(sceneObject, out _), Is.True);
+                    Assert.That(settings.SetOptionTarget(a, 0, sceneObject, out _), Is.True);
+                });
+                Undo.FlushUndoRecordObjects();
+                Assert.That(settings.avatarRootId, Is.Empty, "Unsaved scene references must not be serialized as GlobalObjectIds.");
+                Assert.That(a.targetIds[0], Is.Empty);
+                Assert.That(settings.AvatarRoot, Is.SameAs(sceneObject));
+                Assert.That(settings.GetOptionTarget(a, 0), Is.SameAs(sceneObject));
+                Assert.That(settings.HasTransientAvatarRoot, Is.True);
+                Assert.That(settings.HasTransientOptionTarget(a, 0), Is.True);
+
+                Undo.PerformUndo();
+                Assert.That(settings.AvatarRoot, Is.Null);
+                Assert.That(settings.GetOptionTarget(a, 0), Is.Null);
+                Undo.PerformRedo();
+                Assert.That(settings.AvatarRoot, Is.SameAs(sceneObject));
+                Assert.That(settings.GetOptionTarget(a, 0), Is.SameAs(sceneObject));
+
+                Assert.That(EditorSceneManager.SaveScene(scene, scenePath), Is.True);
+                Assert.That(settings.HasPromotableSceneReferences(scene), Is.True);
+                Undo.RecordObject(settings, "Promote saved scene references");
+                Assert.That(settings.PromoteSceneReferences(scene), Is.True);
+                var promotedOption = settings.FindOption(optionId);
+                Assert.That(settings.avatarRootId, Is.Not.Empty);
+                Assert.That(promotedOption.targetIds[0], Is.Not.Empty);
+                Assert.That(settings.AvatarRoot, Is.SameAs(sceneObject));
+                Assert.That(settings.GetOptionTarget(promotedOption, 0), Is.SameAs(sceneObject));
+                Assert.That(settings.HasTransientAvatarRoot, Is.False);
+                Assert.That(settings.HasTransientOptionTarget(promotedOption, 0), Is.False);
+            }
+            finally
+            {
+                Undo.ClearAll();
+                if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
+                AssetDatabase.DeleteAsset(scenePath);
+            }
+        }
+
+        [Test]
+        public void InvalidTargetSlotPreservesExistingReferenceAndRenameCanBeUndone()
+        {
+            const string existingId = "GlobalObjectId_V1-1-00000000000000000000000000000000-0-0";
+            CombinationEngine.Reconcile(settings);
+            a.targetIds.Add(existingId);
+            var selected = new GameObject("Invalid target selection test");
+            try
+            {
+                string reason;
+                Assert.That(settings.SetOptionTarget(a, 1, selected, out reason), Is.False);
+                Assert.That(a.targetIds[0], Is.EqualTo(existingId));
+                Assert.That(settings.HasUnresolvedOptionTarget(a, 0), Is.True);
+                Assert.That(reason, Is.Not.Empty);
+
+                string oldName = b.name;
+                var combination = settings.combinations.Single(x => x.optionIds.SequenceEqual(new[] { b.id }));
+                string combinationId = combination.id;
+                string blueprintId = combination.blueprintId;
+                Undo.ClearAll();
+                ConfigureEditorActions.Commit(settings, "Rename option", () => b.name = "Renamed option");
+                Undo.FlushUndoRecordObjects();
+                Assert.That(settings.FindOption(b.id).name, Is.EqualTo("Renamed option"));
+                Undo.PerformUndo();
+                CombinationEngine.Reconcile(settings);
+                Assert.That(settings.FindOption(b.id).name, Is.EqualTo(oldName));
+                Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
+                Undo.PerformRedo();
+                CombinationEngine.Reconcile(settings);
+                Assert.That(settings.FindOption(b.id).name, Is.EqualTo("Renamed option"));
+                Assert.That(settings.FindCombination(combinationId).blueprintId, Is.EqualTo(blueprintId));
+                string clearReason;
+                var currentOption = settings.FindOption(a.id);
+                Assert.That(settings.SetOptionTarget(currentOption, 0, null, out clearReason), Is.True, clearReason);
+                Assert.That(currentOption.targetIds[0], Is.Empty, "Explicit clear sets None and removes the unresolved warning.");
+                Assert.That(settings.HasUnresolvedOptionTarget(currentOption, 0), Is.False);
+            }
+            finally { Undo.ClearAll(); Object.DestroyImmediate(selected); }
         }
 
         [Test]

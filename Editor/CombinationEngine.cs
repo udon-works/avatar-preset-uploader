@@ -348,8 +348,10 @@ namespace UdonWorks.AvatarPresetUploader
             state.error = message;
             state.rawLog = "[DEMO] " + stage + Environment.NewLine + "[DEMO] Injected failure for " + state.platform + Environment.NewLine + lastLine;
             var combination = settings.FindCombination(state.combinationId);
-            var targetId = combination == null ? null : combination.optionIds.Select(settings.FindOption).Where(x => x != null).SelectMany(x => x.targetIds).FirstOrDefault(x => AvatarPresetSettings.Resolve(x) != null);
-            state.errorTargetId = targetId ?? "";
+            var target = combination == null ? null : combination.optionIds.Select(settings.FindOption).Where(x => x != null)
+                .SelectMany(option => Enumerable.Range(0, option.targetIds.Count).Select(index => settings.GetOptionTarget(option, index)))
+                .FirstOrDefault(value => value != null);
+            state.errorTargetId = AvatarPresetSettings.GetObjectId(target);
         }
 
         public static void Cancel(AvatarPresetSettings settings)

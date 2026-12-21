@@ -40,10 +40,11 @@ namespace UdonWorks.AvatarPresetUploader
 
         private static string BuildKey(string id, GameObject source, AvatarPresetSettings settings, CombinationRecord combination)
         {
-            var sourceKey = source == null ? "none" : AvatarPresetSettings.GetObjectId(source);
+            var sourceKey = AvatarPresetSettings.ObjectIdentity(source);
             var optionKey = string.Join(",", combination.optionIds.OrderBy(x => x, StringComparer.Ordinal).ToArray());
             var targets = combination.optionIds.Select(settings.FindOption).Where(x => x != null)
-                .SelectMany(x => x.targetIds).OrderBy(x => x, StringComparer.Ordinal);
+                .SelectMany(option => Enumerable.Range(0, option.targetIds.Count)
+                    .Select(index => settings.GetOptionTargetIdentity(option, index))).OrderBy(x => x, StringComparer.Ordinal);
             return sourceKey + "|" + id + "|" + optionKey + "|" + string.Join(";", targets.ToArray()) + "|" + (source == null ? "" : HierarchyKey(source.transform));
         }
 
@@ -122,9 +123,9 @@ namespace UdonWorks.AvatarPresetUploader
         {
             var states = new Dictionary<Transform, bool>();
             foreach (var option in settings.groups.SelectMany(x => x.options))
-                foreach (var targetId in option.targetIds)
+                for (int targetIndex = 0; targetIndex < option.targetIds.Count; targetIndex++)
                 {
-                    var target = AvatarPresetSettings.Resolve(targetId);
+                    var target = settings.GetOptionTarget(option, targetIndex);
                     if (target == null || (target.transform != source.transform && !target.transform.IsChildOf(source.transform))) continue;
                     var mapped = PreviewCloneUtility.MapBySiblingIndices(source.transform, clone.transform, target.transform);
                     if (mapped == null) continue;

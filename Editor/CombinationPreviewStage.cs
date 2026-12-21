@@ -63,9 +63,9 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 foreach (var option in group.options)
                 {
-                    foreach (var objectId in option.targetIds)
+                    for (int targetIndex = 0; targetIndex < option.targetIds.Count; targetIndex++)
                     {
-                        var target = AvatarPresetSettings.Resolve(objectId);
+                        var target = settings.GetOptionTarget(option, targetIndex);
                         if (target == null || (target.transform != source.transform && !target.transform.IsChildOf(source.transform))) continue;
                         var mapped = PreviewCloneUtility.MapBySiblingIndices(source.transform, previewRoot.transform, target.transform);
                         if (mapped == null) continue;

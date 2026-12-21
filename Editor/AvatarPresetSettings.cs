@@ -62,6 +62,7 @@ namespace UdonWorks.AvatarPresetUploader
 
     public sealed class AvatarPresetSettings : ScriptableObject
     {
+        [NonSerialized] TransientObjectReferenceState transientReferences;
         public string avatarRootId = "";
         public List<FeatureGroup> groups = new List<FeatureGroup>();
         public List<ExclusionRule> rules = new List<ExclusionRule>();
@@ -95,9 +96,279 @@ namespace UdonWorks.AvatarPresetUploader
         public bool sharedFailurePaused;
         public string sharedFailureMessage = "";
 
-        public GameObject AvatarRoot { get { return Resolve(avatarRootId); } }
+        public GameObject AvatarRoot { get { GameObject transient; return TryGetTransient("avatar", out transient) && transient != null ? transient : Resolve(avatarRootId); } }
         public static GameObject Resolve(string id) { if (string.IsNullOrEmpty(id)) return null; GlobalObjectId gid; return GlobalObjectId.TryParse(id, out gid) ? GlobalObjectId.GlobalObjectIdentifierToObjectSlow(gid) as GameObject : null; }
-        public static string GetObjectId(GameObject value) { return value == null ? "" : GlobalObjectId.GetGlobalObjectIdSlow(value).ToString(); }
+        public static string GetObjectId(GameObject value)
+        {
+            string id;
+            return TryGetPersistentObjectId(value, out id, out _) ? id : "";
+        }
+        internal static bool TryGetPersistentObjectId(GameObject value, out string id, out string reason)
+        {
+            id = "";
+            reason = "";
+            if (value == null) return true;
+            if (!EditorUtility.IsPersistent(value) && value.scene.IsValid() && value.scene.isLoaded && string.IsNullOrEmpty(value.scene.path))
+            {
+                reason = "This object is in an unsaved scene and is session-only until that scene is saved.";
+                return false;
+            }
+            if (!EditorUtility.IsPersistent(value) && (!value.scene.IsValid() || !value.scene.isLoaded))
+            {
+                reason = "This object is not a saved asset or an object in a loaded scene.";
+                return false;
+            }
+            var globalId = GlobalObjectId.GetGlobalObjectIdSlow(value);
+            string candidate = globalId.ToString();
+            if (string.IsNullOrEmpty(candidate) || Resolve(candidate) != value)
+            {
+                reason = "Unity could not resolve this object back to the selected saved object.";
+                return false;
+            }
+            id = candidate;
+            return true;
+        }
+
+        internal bool SetAvatarRoot(GameObject value, out string reason)
+        {
+            if (!CanReferenceObject(value, out reason)) return false;
+            if (value == null)
+            {
+                avatarRootId = "";
+                SetTransient("avatar", null, "Clear source avatar");
+                reason = "";
+                return true;
+            }
+            string id;
+            if (TryGetPersistentObjectId(value, out id, out reason))
+            {
+                avatarRootId = id;
+                SetTransient("avatar", null, "Set source avatar");
+                return true;
+            }
+            if (IsValidUnsavedSceneObject(value))
+            {
+                SetTransient("avatar", value, "Set session-only source avatar");
+                return true;
+            }
+            return false;
+        }
+
+        internal GameObject GetOptionTarget(PresetOption option, int index)
+        {
+            if (option == null || index < 0 || index >= option.targetIds.Count) return null;
+            GameObject transient;
+            return TryGetTransient(TargetKey(option.id, index), out transient) && transient != null
+                ? transient : Resolve(option.targetIds[index]);
+        }
+
+        internal bool HasTransientOptionTarget(PresetOption option, int index)
+        {
+            GameObject ignored;
+            return option != null && TryGetTransient(TargetKey(option.id, index), out ignored);
+        }
+
+        internal bool HasTransientAvatarRoot { get { GameObject ignored; return TryGetTransient("avatar", out ignored); } }
+        internal bool HasLostTransientAvatarRoot { get { GameObject value; return TryGetTransient("avatar", out value) && value == null; } }
+        internal bool HasLostTransientOptionTarget(PresetOption option, int index)
+        {
+            GameObject value;
+            return HasTransientOptionTarget(option, index) && TryGetTransient(TargetKey(option.id, index), out value) && value == null;
+        }
+
+        internal static string ObjectIdentity(GameObject value)
+        {
+            if (value == null) return "none";
+            string id, reason;
+            return TryGetPersistentObjectId(value, out id, out reason) ? id : "session:" + value.GetInstanceID();
+        }
+
+        internal bool SetOptionTarget(PresetOption option, int index, GameObject value, out string reason)
+        {
+            if (option == null || index < 0 || index >= option.targetIds.Count)
+            {
+                reason = "The target row no longer exists. Reopen the row and select the object again.";
+                return false;
+            }
+            if (!CanReferenceObject(value, out reason)) return false;
+            string key = TargetKey(option.id, index);
+            if (value == null)
+            {
+                option.targetIds[index] = "";
+                SetTransient(key, null, "Clear option target");
+                reason = "";
+                return true;
+            }
+            string id;
+            if (TryGetPersistentObjectId(value, out id, out reason))
+            {
+                option.targetIds[index] = id;
+                SetTransient(key, null, "Set option target");
+                return true;
+            }
+            if (IsValidUnsavedSceneObject(value))
+            {
+                SetTransient(key, value, "Set session-only option target");
+                return true;
+            }
+            return false;
+        }
+
+        internal bool CanSetOptionTarget(PresetOption option, int index, GameObject value, out string reason)
+        {
+            if (option == null || index < 0 || index >= option.targetIds.Count)
+            {
+                reason = "The target row no longer exists. Reopen the row and select the object again.";
+                return false;
+            }
+            return CanReferenceObject(value, out reason);
+        }
+
+        internal static bool CanReferenceObject(GameObject value, out string reason)
+        {
+            if (value == null) { reason = ""; return true; }
+            string id;
+            if (TryGetPersistentObjectId(value, out id, out reason)) return true;
+            if (IsValidUnsavedSceneObject(value)) return true;
+            return false;
+        }
+
+        internal bool HasUnresolvedAvatarRoot { get { GameObject value; return !TryGetTransient("avatar", out value) && !string.IsNullOrEmpty(avatarRootId) && Resolve(avatarRootId) == null; } }
+        internal bool HasUnresolvedOptionTarget(PresetOption option, int index)
+        {
+            if (option == null || index < 0 || index >= option.targetIds.Count) return false;
+            GameObject value;
+            return !TryGetTransient(TargetKey(option.id, index), out value) && !string.IsNullOrEmpty(option.targetIds[index]) && Resolve(option.targetIds[index]) == null;
+        }
+
+        internal string GetOptionTargetIdentity(PresetOption option, int index)
+        {
+            GameObject transient;
+            if (option != null && TryGetTransient(TargetKey(option.id, index), out transient))
+                return transient == null ? "session-lost:" + option.id + ":" + index : "session:" + transient.GetInstanceID();
+            return option == null || index < 0 || index >= option.targetIds.Count ? "" : option.targetIds[index];
+        }
+
+        internal bool PromoteSceneReferences(UnityEngine.SceneManagement.Scene savedScene)
+        {
+            if (transientReferences == null) return false;
+            bool promoted = false;
+            foreach (var entry in new List<TransientObjectReference>(transientReferences.References))
+            {
+                if (entry.value == null || !entry.value.scene.IsValid() || entry.value.scene != savedScene) continue;
+                string id, reason;
+                if (!TryGetPersistentObjectId(entry.value, out id, out reason)) continue;
+                if (entry.key == "avatar") avatarRootId = id;
+                else if (entry.key.StartsWith("target:", StringComparison.Ordinal))
+                {
+                    string[] parts = entry.key.Split(':');
+                    int index;
+                    var option = parts.Length == 3 ? FindOption(parts[1]) : null;
+                    if (option == null || !int.TryParse(parts[2], out index) || index < 0 || index >= option.targetIds.Count) continue;
+                    option.targetIds[index] = id;
+                }
+                else continue;
+                promoted = true;
+            }
+            if (promoted)
+            {
+                Undo.RecordObject(transientReferences, "Promote saved scene references");
+                foreach (var entry in new List<TransientObjectReference>(transientReferences.References))
+                    if (entry.value != null && entry.value.scene.IsValid() && entry.value.scene == savedScene)
+                        transientReferences.Remove(entry.key);
+                EditorUtility.SetDirty(transientReferences);
+            }
+            return promoted;
+        }
+
+        internal bool HasPromotableSceneReferences(UnityEngine.SceneManagement.Scene scene)
+        {
+            if (transientReferences == null) return false;
+            foreach (var entry in transientReferences.References)
+            {
+                if (entry.value == null || !entry.value.scene.IsValid() || entry.value.scene != scene) continue;
+                string id, reason;
+                if (TryGetPersistentObjectId(entry.value, out id, out reason)) return true;
+            }
+            return false;
+        }
+
+        internal bool PromoteAvailableSceneReferences()
+        {
+            if (transientReferences == null) return false;
+            var scenes = transientReferences.References.Where(entry => entry.value != null && entry.value.scene.IsValid())
+                .Select(entry => entry.value.scene).Distinct().ToArray();
+            bool changed = false;
+            foreach (var scene in scenes)
+            {
+                if (!HasPromotableSceneReferences(scene)) continue;
+                Undo.RecordObject(this, "Promote saved scene references");
+                changed |= PromoteSceneReferences(scene);
+            }
+            return changed;
+        }
+
+        internal void RemoveOptionTarget(PresetOption option, int index)
+        {
+            if (option == null || index < 0 || index >= option.targetIds.Count) return;
+            string optionId = option.id;
+            SetTransient(TargetKey(optionId, index), null, "Remove option target");
+            var shifted = new List<TransientObjectReference>();
+            if (transientReferences != null)
+                foreach (var entry in transientReferences.References)
+                    if (entry.key.StartsWith("target:" + optionId + ":", StringComparison.Ordinal)) shifted.Add(entry);
+            foreach (var entry in shifted)
+            {
+                int oldIndex;
+                if (!int.TryParse(entry.key.Substring(entry.key.LastIndexOf(':') + 1), out oldIndex) || oldIndex <= index) continue;
+                SetTransient(entry.key, null, "Remove option target");
+                SetTransient(TargetKey(optionId, oldIndex - 1), entry.value, "Remove option target");
+            }
+            option.targetIds.RemoveAt(index);
+        }
+
+        internal void PruneTransientReferences()
+        {
+            if (transientReferences == null) return;
+            var valid = new HashSet<string> { "avatar" };
+            foreach (var option in groups.SelectMany(group => group.options))
+                for (int index = 0; index < option.targetIds.Count; index++) valid.Add(TargetKey(option.id, index));
+            foreach (var entry in new List<TransientObjectReference>(transientReferences.References))
+                if (!valid.Contains(entry.key)) SetTransient(entry.key, null, "Remove stale transient reference");
+        }
+
+        private static bool IsValidUnsavedSceneObject(GameObject value)
+        {
+            return value != null && !EditorUtility.IsPersistent(value) && value.scene.IsValid() && value.scene.isLoaded;
+        }
+
+        private bool TryGetTransient(string key, out GameObject value)
+        {
+            value = null;
+            return transientReferences != null && transientReferences.TryGet(key, out value);
+        }
+
+        private void SetTransient(string key, GameObject value, string label)
+        {
+            if (transientReferences == null)
+            {
+                if (value == null) return;
+                transientReferences = CreateInstance<TransientObjectReferenceState>();
+                transientReferences.hideFlags = HideFlags.HideAndDontSave;
+            }
+            Undo.RecordObject(transientReferences, label);
+            if (value == null) transientReferences.Remove(key); else transientReferences.Set(key, value);
+            EditorUtility.SetDirty(transientReferences);
+        }
+
+        private static string TargetKey(string optionId, int index) { return "target:" + optionId + ":" + index; }
+
+        void OnDestroy()
+        {
+            if (transientReferences != null) DestroyImmediate(transientReferences);
+            transientReferences = null;
+        }
+
         public FeatureGroup FindGroup(string id) { return groups.Find(x => x.id == id); }
         public PresetOption FindOption(string id) { foreach (var g in groups) foreach (var o in g.options) if (o.id == id) return o; return null; }
         public CombinationRecord FindCombination(string id) { return combinations.Find(x => x.id == id); }
