@@ -403,12 +403,13 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         {
             const float line = 18f;
             const float spacing = 2f;
-            float collapsedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, 0, false);
-            float expandedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, 0, true);
+            var noNotices = new List<float>();
+            float collapsedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, noNotices, 0, false);
+            float expandedOption = ConfigureListLayout.OptionHeight(line, spacing, 3, noNotices, 0, true);
             Assert.That(collapsedOption, Is.EqualTo(line));
             Assert.That(expandedOption, Is.EqualTo(line + spacing + 3 * (line + spacing) + line + spacing));
             Assert.That(expandedOption, Is.GreaterThan(collapsedOption));
-            float oneTargetOption = ConfigureListLayout.OptionHeight(line, spacing, 1, 0, true);
+            float oneTargetOption = ConfigureListLayout.OptionHeight(line, spacing, 1, noNotices, 0, true);
             Assert.That(expandedOption - oneTargetOption, Is.EqualTo(2 * (line + spacing)));
 
             float collapsedGroup = ConfigureListLayout.GroupHeight(line, spacing, expandedOption, false);
@@ -416,8 +417,123 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(collapsedGroup, Is.EqualTo(line + ConfigureListLayout.GroupVerticalInset * 2f));
             Assert.That(expandedGroup, Is.EqualTo(line + spacing + expandedOption + spacing + line + ConfigureListLayout.GroupVerticalInset * 2f));
             Assert.That(expandedGroup, Is.GreaterThan(collapsedGroup));
-            Assert.That(ConfigureListLayout.OptionHeight(line, spacing, 1, 1, true),
-                Is.EqualTo(oneTargetOption + line + spacing), "Session/unresolved reference feedback occupies its own row.");
+            float noticeHeight = 34f;
+            Assert.That(ConfigureListLayout.OptionHeight(line, spacing, 1, new List<float> { noticeHeight }, 1, true),
+                Is.EqualTo(oneTargetOption + noticeHeight + spacing + line + spacing),
+                "Wrapped reference feedback and its Clear control occupy separate measured rows.");
+            float narrowWidth = ConfigureListLayout.TargetNoticeWidth(590f);
+            float wideWidth = ConfigureListLayout.TargetNoticeWidth(1190f);
+            var missing = new ObjectReferenceNotice(ObjectReferenceState.Missing,
+                "The target object is missing. Select another object or clear the field.", MessageType.Warning, true);
+            float narrowNoticeHeight = ObjectReferencePresentation.HelpBoxHeight(missing, narrowWidth);
+            float wideNoticeHeight = ObjectReferencePresentation.HelpBoxHeight(missing, wideWidth);
+            Assert.That(narrowNoticeHeight, Is.GreaterThan(0f));
+            Assert.That(narrowNoticeHeight, Is.GreaterThanOrEqualTo(wideNoticeHeight));
+        }
+
+        [Test]
+        public void ConfigureNameFieldFocusRoutesMouseAndKeyboardEventsToNamedControl()
+        {
+            var focus = new ConfigureNameFieldFocus();
+            var rect = new Rect(24f, 30f, 160f, 18f);
+            var routedNames = new List<string>();
+
+            var mouseDown = new Event { type = EventType.MouseDown, mousePosition = new Vector2(40f, 35f), button = 0 };
+            focus.BeginEvent(mouseDown);
+            focus.TrackField("ConfigureGroupName_test", rect, mouseDown);
+            focus.Restore(routedNames.Add);
+            Assert.That(routedNames, Is.EqualTo(new[] { "ConfigureGroupName_test" }), "MouseDown focuses the named field after list processing.");
+            Assert.That(focus.ActiveControlName, Is.EqualTo("ConfigureGroupName_test"));
+
+            routedNames.Clear();
+            var mouseUp = new Event { type = EventType.MouseUp, mousePosition = new Vector2(40f, 35f), button = 0 };
+            focus.BeginEvent(mouseUp);
+            focus.TrackField("ConfigureGroupName_test", rect, mouseUp);
+            focus.Restore(routedNames.Add);
+            Assert.That(routedNames, Is.EqualTo(new[] { "ConfigureGroupName_test" }), "MouseUp restores field focus after ReorderableList handling.");
+
+            routedNames.Clear();
+            var key = new Event { type = EventType.KeyDown, keyCode = KeyCode.A };
+            focus.BeginEvent(key);
+            focus.TrackField("ConfigureGroupName_test", rect, key);
+            focus.Restore(routedNames.Add);
+            Assert.That(routedNames, Is.EqualTo(new[] { "ConfigureGroupName_test" }), "Keyboard editing retains the named field focus.");
+
+            routedNames.Clear();
+            var outside = new Event { type = EventType.MouseDown, mousePosition = new Vector2(240f, 35f), button = 0 };
+            focus.BeginEvent(outside);
+            focus.TrackField("ConfigureGroupName_test", rect, outside);
+            focus.Restore(routedNames.Add);
+            Assert.That(routedNames, Is.Empty, "Clicking elsewhere releases focus for normal focus-loss commit.");
+            Assert.That(focus.ActiveControlName, Is.Null);
+
+            var refocus = new Event { type = EventType.MouseDown, mousePosition = new Vector2(40f, 35f), button = 0 };
+            focus.BeginEvent(refocus);
+            focus.TrackField("ConfigureGroupName_test", rect, refocus);
+            focus.Restore(routedNames.Add);
+            routedNames.Clear();
+            var tab = new Event { type = EventType.KeyDown, keyCode = KeyCode.Tab };
+            focus.BeginEvent(tab);
+            focus.TrackField("ConfigureGroupName_test", rect, tab);
+            focus.Restore(routedNames.Add);
+            Assert.That(routedNames, Is.Empty, "Tab releases the name field for native keyboard navigation.");
+        }
+
+        [Test]
+        public void ReferencePresentationDistinguishesNoneMissingValidAndClearUndo()
+        {
+            var emptyOption = new PresetOption { name = "Empty target" };
+            emptyOption.targetIds.Add("");
+            choices.options.Add(emptyOption);
+            Assert.That(ObjectReferencePresentation.Source(settings).state, Is.EqualTo(ObjectReferenceState.None));
+            Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 0).state, Is.EqualTo(ObjectReferenceState.None));
+
+            const string unresolvedId = "GlobalObjectId_V1-1-00000000000000000000000000000000-0-0";
+            settings.avatarRootId = unresolvedId;
+            emptyOption.targetIds[0] = unresolvedId;
+            var missingSource = ObjectReferencePresentation.Source(settings);
+            var missingTarget = ObjectReferencePresentation.Target(settings, emptyOption, 0);
+            Assert.That(missingSource.state, Is.EqualTo(ObjectReferenceState.Missing));
+            Assert.That(missingSource.message, Is.EqualTo("The source avatar is missing. Select another avatar or clear the field."));
+            Assert.That(missingTarget.state, Is.EqualTo(ObjectReferenceState.Missing));
+            Assert.That(missingTarget.message, Is.EqualTo("The target object is missing. Select another object or clear the field."));
+            Assert.That(missingSource.canClear && missingTarget.canClear, Is.True);
+            Assert.That(settings.avatarRootId, Is.EqualTo(unresolvedId), "Missing saved identities remain intact until explicitly cleared.");
+            Assert.That(emptyOption.targetIds[0], Is.EqualTo(unresolvedId));
+
+            string prefabPath = AssetDatabase.GenerateUniqueAssetPath("Assets/__APU_ReferencePresentation.prefab");
+            var prefabSource = new GameObject("Valid reference presentation test");
+            try
+            {
+                var savedPrefab = PrefabUtility.SaveAsPrefabAsset(prefabSource, prefabPath);
+                Assert.That(savedPrefab, Is.Not.Null);
+                string validId = AvatarPresetSettings.GetObjectId(savedPrefab);
+                settings.avatarRootId = validId;
+                emptyOption.targetIds[0] = validId;
+                Assert.That(ObjectReferencePresentation.Source(settings).state, Is.EqualTo(ObjectReferenceState.Valid));
+                Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 0).state, Is.EqualTo(ObjectReferenceState.Valid));
+
+                Undo.ClearAll();
+                settings.avatarRootId = unresolvedId;
+                emptyOption.targetIds[0] = unresolvedId;
+                Undo.RecordObject(settings, "Clear missing references");
+                Assert.That(settings.SetAvatarRoot(null, out _), Is.True);
+                Assert.That(settings.SetOptionTarget(emptyOption, 0, null, out _), Is.True);
+                Assert.That(ObjectReferencePresentation.Source(settings).state, Is.EqualTo(ObjectReferenceState.None));
+                Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 0).state, Is.EqualTo(ObjectReferenceState.None));
+                Assert.That(settings.avatarRootId, Is.Empty);
+                Assert.That(emptyOption.targetIds[0], Is.Empty);
+                Undo.FlushUndoRecordObjects();
+                Undo.PerformUndo();
+                Assert.That(ObjectReferencePresentation.Source(settings).state, Is.EqualTo(ObjectReferenceState.Missing));
+                Assert.That(ObjectReferencePresentation.Target(settings, emptyOption, 0).state, Is.EqualTo(ObjectReferenceState.Missing));
+            }
+            finally
+            {
+                Undo.ClearAll();
+                Object.DestroyImmediate(prefabSource);
+                AssetDatabase.DeleteAsset(prefabPath);
+            }
         }
 
         [Test]
@@ -488,13 +604,27 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(localSettings.GetOptionTarget(localOption, 0), Is.SameAs(sceneObject));
                 Assert.That(localSettings.HasTransientAvatarRoot, Is.True);
                 Assert.That(localSettings.HasTransientOptionTarget(localOption, 0), Is.True);
+                Assert.That(ObjectReferencePresentation.Source(localSettings).state, Is.EqualTo(ObjectReferenceState.SessionOnly));
+                Assert.That(ObjectReferencePresentation.Target(localSettings, localOption, 0).state, Is.EqualTo(ObjectReferenceState.SessionOnly));
 
                 Undo.PerformUndo();
                 Assert.That(localSettings.AvatarRoot, Is.Null);
                 Assert.That(localSettings.GetOptionTarget(localOption, 0), Is.Null);
+                Assert.That(ObjectReferencePresentation.Source(localSettings).state, Is.EqualTo(ObjectReferenceState.None));
+                Assert.That(ObjectReferencePresentation.Target(localSettings, localOption, 0).state, Is.EqualTo(ObjectReferenceState.None));
                 Undo.PerformRedo();
                 Assert.That(localSettings.AvatarRoot, Is.SameAs(sceneObject));
                 Assert.That(localSettings.GetOptionTarget(localOption, 0), Is.SameAs(sceneObject));
+
+                var lostObject = new GameObject("Lost transient reference test");
+                SceneManager.MoveGameObjectToScene(lostObject, scene);
+                Assert.That(localSettings.SetAvatarRoot(lostObject, out _), Is.True);
+                Assert.That(localSettings.SetOptionTarget(localOption, 0, lostObject, out _), Is.True);
+                Object.DestroyImmediate(lostObject);
+                Assert.That(ObjectReferencePresentation.Source(localSettings).state, Is.EqualTo(ObjectReferenceState.LostSessionOnly));
+                Assert.That(ObjectReferencePresentation.Target(localSettings, localOption, 0).state, Is.EqualTo(ObjectReferenceState.LostSessionOnly));
+                Assert.That(localSettings.SetAvatarRoot(sceneObject, out _), Is.True);
+                Assert.That(localSettings.SetOptionTarget(localOption, 0, sceneObject, out _), Is.True);
 
                 Assert.That(EditorSceneManager.SaveScene(scene, scenePath), Is.True);
                 Assert.That(localSettings.HasPromotableSceneReferences(scene), Is.True);
@@ -507,6 +637,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(localSettings.GetOptionTarget(promotedOption, 0), Is.SameAs(sceneObject));
                 Assert.That(localSettings.HasTransientAvatarRoot, Is.False);
                 Assert.That(localSettings.HasTransientOptionTarget(promotedOption, 0), Is.False);
+                Assert.That(ObjectReferencePresentation.Source(localSettings).state, Is.EqualTo(ObjectReferenceState.Valid));
+                Assert.That(ObjectReferencePresentation.Target(localSettings, promotedOption, 0).state, Is.EqualTo(ObjectReferenceState.Valid));
             }
             catch (Exception exception)
             {

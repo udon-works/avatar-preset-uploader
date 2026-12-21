@@ -30,7 +30,8 @@ namespace UdonWorks.AvatarPresetUploader
         Action queuedConfigureChange;
         Action queuedConfigureAfterChange;
         string queuedConfigureLabel;
-        int configureKeyboardControlToRestore;
+        readonly ConfigureNameFieldFocus configureNameFieldFocus = new ConfigureNameFieldFocus();
+        float configureListWidth;
         readonly CombinationThumbnailCache thumbnails = new CombinationThumbnailCache();
         CombinationPreviewStage previewStage;
         Stage previousStage;
@@ -133,6 +134,7 @@ namespace UdonWorks.AvatarPresetUploader
         void DrawConfigure()
         {
             configureScroll = EditorGUILayout.BeginScrollView(configureScroll);
+            configureNameFieldFocus.BeginEvent(Event.current);
             EditorGUI.BeginChangeCheck();
             var source = (GameObject)EditorGUILayout.ObjectField("Source Avatar", settings.AvatarRoot, typeof(GameObject), true);
             if (EditorGUI.EndChangeCheck())
@@ -141,25 +143,14 @@ namespace UdonWorks.AvatarPresetUploader
                 CommitObjectSelection("Set source avatar", () => AvatarPresetSettings.CanReferenceObject(source, out reason),
                     () => settings.SetAvatarRoot(source, out reason), () => reason);
             }
-            if (settings.HasTransientAvatarRoot)
-                EditorGUILayout.HelpBox(settings.HasLostTransientAvatarRoot
-                    ? string.IsNullOrEmpty(settings.avatarRootId)
-                        ? "The session-only source object is no longer available. Reassign it or clear the field."
-                        : "The session-only source object is gone; the previous saved source is shown again. Reassign it or clear the field."
-                    : "Session only until the scene is saved. A domain reload before saving the scene clears this selection.", MessageType.Info);
-            else if (settings.HasUnresolvedAvatarRoot)
-            {
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.HelpBox("The saved source reference cannot be resolved.", MessageType.Warning);
-                if (GUILayout.Button("Clear", GUILayout.Width(48)))
-                    CommitConfiguration("Clear unresolved source avatar", () => settings.SetAvatarRoot(null, out _));
-                EditorGUILayout.EndHorizontal();
-            }
+            DrawSourceReferenceNotice(ObjectReferencePresentation.Source(settings));
 
             EditorGUILayout.Space(5);
             EditorGUILayout.LabelField("Feature Groups", EditorStyles.boldLabel);
             EnsureConfigureLists();
+            configureListWidth = position.width - 22f;
             Rect groupListRect = GUILayoutUtility.GetRect(10, configureGroupList.GetHeight(), GUILayout.ExpandWidth(true));
+            configureListWidth = groupListRect.width;
             configureGroupList.DoList(groupListRect);
             RestoreConfigureFieldFocus();
             ApplyQueuedConfigureChange();
@@ -285,9 +276,15 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 if (index < 0 || index >= view.Count) return EditorGUIUtility.singleLineHeight;
                 var option = view[index];
+                float noticeWidth = ConfigureListLayout.TargetNoticeWidth(configureListWidth - 18f);
+                var targetNotices = option.targetIds.Select((id, targetIndex) =>
+                    ObjectReferencePresentation.Target(settings, option, targetIndex)).ToList();
+                var notices = targetNotices.Select(notice => ObjectReferencePresentation.HelpBoxHeight(notice, noticeWidth)).ToList();
+                int clearCount = targetNotices.Count(notice => notice.canClear);
                 return ConfigureListLayout.OptionHeight(EditorGUIUtility.singleLineHeight, EditorGUIUtility.standardVerticalSpacing,
                     option.targetIds.Count,
-                    option.targetIds.Select((id, targetIndex) => settings.HasTransientOptionTarget(option, targetIndex) || settings.HasUnresolvedOptionTarget(option, targetIndex) ? 1 : 0).Sum(),
+                    notices,
+                    clearCount,
                     !collapsedConfigureOptions.Contains(option.id));
             };
             list.drawElementBackgroundCallback = (rect, index, active, focused) => { };
@@ -340,9 +337,10 @@ namespace UdonWorks.AvatarPresetUploader
             var removeRect = new Rect(box.xMax - 6 - removeWidth, y, removeWidth, line);
             var modeRect = new Rect(removeRect.x - spacing - modeWidth, y, modeWidth, line);
             var nameRect = new Rect(x, y, Mathf.Max(60, modeRect.x - spacing - x), line);
-            bool captureNameFocus = IsConfigureFieldMouseDown(nameRect);
+            string nameControl = "ConfigureGroupName_" + group.id;
+            GUI.SetNextControlName(nameControl);
+            TrackConfigureNameField(nameControl, nameRect);
             string name = EditorGUI.DelayedTextField(nameRect, group.name, groupNameFieldStyle);
-            if (captureNameFocus) CaptureConfigureFieldFocus();
             if (!string.Equals(name, group.name, StringComparison.Ordinal))
                 CommitConfiguration("Rename group", () => group.name = name);
             int nextMode = EditorGUI.Popup(modeRect, (int)group.mode, GroupModeOptions);
@@ -388,9 +386,10 @@ namespace UdonWorks.AvatarPresetUploader
             var removeRect = new Rect(rect.xMax - removeWidth, y, removeWidth, line);
             var targetCountRect = new Rect(removeRect.x - spacing - 58, y, 58, line);
             var nameRect = new Rect(x, y, Mathf.Max(60, targetCountRect.x - spacing - x), line);
-            bool captureNameFocus = IsConfigureFieldMouseDown(nameRect);
+            string nameControl = "ConfigureOptionName_" + option.id;
+            GUI.SetNextControlName(nameControl);
+            TrackConfigureNameField(nameControl, nameRect);
             string name = EditorGUI.DelayedTextField(nameRect, option.name);
-            if (captureNameFocus) CaptureConfigureFieldFocus();
             if (!string.Equals(name, option.name, StringComparison.Ordinal))
                 CommitConfiguration("Rename option", () => option.name = name);
             EditorGUI.LabelField(targetCountRect, option.targetIds.Count + (option.targetIds.Count == 1 ? " target" : " targets"), EditorStyles.miniLabel);
@@ -415,20 +414,17 @@ namespace UdonWorks.AvatarPresetUploader
                         () => settings.SetOptionTarget(option, capturedTargetIndex, after, out reason), () => reason);
                 }
                 targetY += line + spacing;
-                if (settings.HasTransientOptionTarget(option, targetIndex) || settings.HasUnresolvedOptionTarget(option, targetIndex))
+                ObjectReferenceNotice notice = ObjectReferencePresentation.Target(settings, option, targetIndex);
+                if (notice.visible)
                 {
-                    string status = settings.HasLostTransientOptionTarget(option, targetIndex)
-                        ? string.IsNullOrEmpty(option.targetIds[targetIndex])
-                            ? "Session-only target is unavailable. Reassign it or clear the field."
-                            : "Session target is gone; the previous saved target is shown again. Reassign it or clear the field."
-                        : settings.HasTransientOptionTarget(option, targetIndex)
-                            ? "Session only until scene save; a domain reload before saving clears it."
-                            : "Saved target reference cannot be resolved. Reassign it or clear the field to set None.";
-                    float clearWidth = settings.HasUnresolvedOptionTarget(option, targetIndex) ? 42f : 0f;
-                    EditorGUI.LabelField(new Rect(rect.x + targetIndent + 2, targetY, rect.width - targetIndent - clearWidth, line), status, EditorStyles.miniLabel);
-                    if (clearWidth > 0 && GUI.Button(new Rect(rect.xMax - clearWidth, targetY, clearWidth, line), "Clear", EditorStyles.miniButton))
-                        QueueConfigureChange("Clear unresolved target", () => settings.SetOptionTarget(option, capturedTargetIndex, null, out _));
-                    targetY += line + spacing;
+                    float noticeWidth = ConfigureListLayout.TargetNoticeWidth(rect.width);
+                    float noticeHeight = ObjectReferencePresentation.HelpBoxHeight(notice, noticeWidth);
+                    EditorGUI.HelpBox(new Rect(rect.x + targetIndent, targetY, noticeWidth, noticeHeight), notice.message, notice.messageType);
+                    targetY += noticeHeight + spacing;
+                    if (notice.canClear && GUI.Button(new Rect(rect.x + targetIndent, targetY, 48f, line), "Clear", EditorStyles.miniButton))
+                        QueueConfigureChange("Clear unresolved target", () => settings.SetOptionTarget(option, capturedTargetIndex, null, out _),
+                            () => thumbnails.Invalidate());
+                    if (notice.canClear) targetY += line + spacing;
                 }
                 if (GUI.Button(removeTargetRect, new GUIContent("−", "Remove target"), EditorStyles.miniButton))
                     QueueConfigureChange("Remove target", () => settings.RemoveOptionTarget(option, capturedTargetIndex));
@@ -490,22 +486,33 @@ namespace UdonWorks.AvatarPresetUploader
             else thumbnails.Invalidate();
         }
 
-        bool IsConfigureFieldMouseDown(Rect fieldRect)
+        void TrackConfigureNameField(string controlName, Rect fieldRect)
         {
-            var current = Event.current;
-            return current.type == EventType.MouseDown && fieldRect.Contains(current.mousePosition);
+            configureNameFieldFocus.TrackField(controlName, fieldRect, Event.current);
         }
 
         void CaptureConfigureFieldFocus()
         {
-            configureKeyboardControlToRestore = GUIUtility.keyboardControl;
+            configureNameFieldFocus.Restore(EditorGUI.FocusTextInControl);
         }
 
         void RestoreConfigureFieldFocus()
         {
-            if (configureKeyboardControlToRestore != 0)
-                GUIUtility.keyboardControl = configureKeyboardControlToRestore;
-            configureKeyboardControlToRestore = 0;
+            CaptureConfigureFieldFocus();
+        }
+
+        void DrawSourceReferenceNotice(ObjectReferenceNotice notice)
+        {
+            if (!notice.visible) return;
+            float height = ObjectReferencePresentation.HelpBoxHeight(notice, position.width - 24f);
+            EditorGUI.HelpBox(EditorGUILayout.GetControlRect(false, height, EditorStyles.helpBox), notice.message, notice.messageType);
+            if (!notice.canClear) return;
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("Clear", EditorStyles.miniButton, GUILayout.Width(48f)))
+                CommitObjectSelection("Clear source avatar", () => true,
+                    () => settings.SetAvatarRoot(null, out _), () => "");
+            EditorGUILayout.EndHorizontal();
         }
 
         void DrawCombinations(float top)
