@@ -587,9 +587,9 @@ namespace UdonWorks.AvatarPresetUploader
             float bodyHeight = layout.bodyHeight;
             GUILayout.BeginArea(contentRect);
             float filterWidth = layout.filterWidth;
-            GUI.BeginGroup(new Rect(0, 0, contentRect.width, bodyHeight));
-            EditorGUILayout.BeginHorizontal(); DrawFilters(bodyHeight, filterWidth); DrawCards(bodyHeight, contentRect.width - filterWidth); EditorGUILayout.EndHorizontal();
-            GUI.EndGroup();
+            PrototypeLayout.DrawCombinationBody(new Rect(0, 0, contentRect.width, bodyHeight),
+                () => DrawFilters(bodyHeight, filterWidth),
+                () => DrawCards(bodyHeight, contentRect.width - filterWidth));
             if (selected != null && selected.wasPresent)
             {
                 var detailRect = new Rect(0, bodyHeight + 3, contentRect.width, detailHeight);
@@ -807,7 +807,7 @@ namespace UdonWorks.AvatarPresetUploader
             int selectedOperations = settings.platforms.Count(p => p.selected && IsEligible(p.combinationId));
             var runOperations = settings.platforms.Where(p => settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(p))).ToList();
             int completed = runOperations.Count(p => p.upload == OperationStatus.Uploaded || p.build == OperationStatus.BuildFailed || p.upload == OperationStatus.UploadFailed || p.upload == OperationStatus.Canceled);
-            GUI.BeginGroup(contentRect);
+            GUILayout.BeginArea(contentRect);
             GUILayout.BeginArea(new Rect(0, 0, contentRect.width, head), EditorStyles.toolbar);
             GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel);
             GUILayout.Label("Eligible avatars " + eligible.Count + "   Selected avatars " + selectedAvatars, EditorStyles.miniLabel);
@@ -827,7 +827,7 @@ namespace UdonWorks.AvatarPresetUploader
             else using (new EditorGUI.DisabledScope(selectedOperations == 0))
                 if (GUILayout.Button("Run demo", GUILayout.Width(Mathf.Min(150, contentRect.width * .24f)))) StartSimulation();
             GUILayout.EndHorizontal(); GUILayout.EndArea();
-            GUI.EndGroup();
+            GUILayout.EndArea();
             if (settings.showObsolete) DrawObsolete();
         }
         void DrawTable(List<CombinationRecord> eligible, float height)
@@ -990,7 +990,7 @@ namespace UdonWorks.AvatarPresetUploader
         }
         void DrawError(Rect rect)
         {
-            GUI.BeginGroup(rect, EditorStyles.helpBox);
+            GUILayout.BeginArea(rect, EditorStyles.helpBox);
             errorDetailScroll = GUILayout.BeginScrollView(errorDetailScroll, GUILayout.Height(Mathf.Max(80, rect.height - 4)));
             GUILayout.Label("Error details · DEMO", EditorStyles.boldLabel); var s = settings.FindPlatform(settings.errorCombinationId, settings.errorPlatform);
             if (s != null)
@@ -1009,7 +1009,7 @@ namespace UdonWorks.AvatarPresetUploader
                     if (GUILayout.Button("Retry failed / unfinished")) StartSimulation(true);
             }
             if (GUILayout.Button("Previous error")) NavigateError(-1); if (GUILayout.Button("Next error")) NavigateError(1); if (GUILayout.Button("Close")) settings.errorCombinationId = "";
-            GUILayout.EndScrollView(); GUI.EndGroup();
+            GUILayout.EndScrollView(); GUILayout.EndArea();
         }
         void NavigateError(int dir)
         {

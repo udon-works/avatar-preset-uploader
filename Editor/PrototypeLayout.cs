@@ -1,3 +1,4 @@
+using System;
 using UnityEditor;
 using UnityEngine;
 
@@ -17,6 +18,16 @@ namespace UdonWorks.AvatarPresetUploader
         public static Rect ReserveContentRect()
         {
             return GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+        }
+
+        public static void DrawCombinationBody(Rect rect, Action drawFilters, Action drawCards)
+        {
+            GUILayout.BeginArea(rect);
+            EditorGUILayout.BeginHorizontal();
+            drawFilters();
+            drawCards();
+            EditorGUILayout.EndHorizontal();
+            GUILayout.EndArea();
         }
 
         public static CombinationLayoutMetrics Combinations(float width, float height, bool filtersExpanded, bool hasDetail, bool pendingExpanded, int pendingCount)
