@@ -280,15 +280,48 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         static void AssertCombinationEventCallbacks(PrototypeLayoutEventWindow window, int visiblePendingGridCallbacks)
         {
-            AssertCallback(window, "Layout:pending=1,pendingVisible=" + visiblePendingGridCallbacks + ",regular=1");
-            AssertCallback(window, "Repaint:pending=1,pendingVisible=" + visiblePendingGridCallbacks + ",regular=1");
+            string state = "tab=" + window.tab + " hasPending=" + window.hasPending +
+                " pendingExpanded=" + window.pendingExpanded + " filtersExpanded=" + window.filtersExpanded +
+                " includePending=" + window.includePending + " pendingGrid=" + window.pendingGridDraws +
+                " pendingVisibleGrid=" + window.pendingGridVisibleDraws + " regularGrid=" + window.regularGridDraws;
+            string diagnostics = "Current state: " + state + "\nCallback entries:\n" +
+                string.Join("\n", window.combinationEventCallbacks) + "\nLayout trace:\n" +
+                string.Join("\n", window.layoutTrace);
+
+            Assert.That(HasCallback(window, EventType.Layout, 0), Is.True,
+                "Expected one pending and regular grid callback with no resolved pending height during Layout.\n" + diagnostics);
+            Assert.That(HasCallback(window, EventType.Repaint, visiblePendingGridCallbacks), Is.True,
+                "Expected pendingVisible=" + visiblePendingGridCallbacks + " during Repaint.\n" + diagnostics);
         }
 
-        static void AssertCallback(PrototypeLayoutEventWindow window, string expected)
+        static bool HasCallback(PrototypeLayoutEventWindow window, EventType expectedEvent, int expectedVisible)
         {
-            Assert.That(window.combinationEventCallbacks.Exists(callback =>
-                string.Equals(callback, expected, StringComparison.OrdinalIgnoreCase)), Is.True,
-                "Expected callback entry: " + expected);
+            foreach (string callback in window.combinationEventCallbacks)
+            {
+                int separator = callback.IndexOf(':');
+                if (separator < 0 || !Enum.TryParse(callback.Substring(0, separator), true, out EventType eventType) ||
+                    eventType != expectedEvent)
+                    continue;
+
+                int pending = -1;
+                int pendingVisible = -1;
+                int regular = -1;
+                foreach (string field in callback.Substring(separator + 1).Split(','))
+                {
+                    int equals = field.IndexOf('=');
+                    if (equals < 0 || !int.TryParse(field.Substring(equals + 1), out int value))
+                        continue;
+
+                    string name = field.Substring(0, equals);
+                    if (string.Equals(name, "pending", StringComparison.OrdinalIgnoreCase)) pending = value;
+                    else if (string.Equals(name, "pendingVisible", StringComparison.OrdinalIgnoreCase)) pendingVisible = value;
+                    else if (string.Equals(name, "regular", StringComparison.OrdinalIgnoreCase)) regular = value;
+                }
+
+                if (pending == 1 && regular == 1 && pendingVisible == expectedVisible)
+                    return true;
+            }
+            return false;
         }
 
         static IEnumerator WaitForState(PrototypeLayoutEventWindow window, int tab, bool hasPending,
