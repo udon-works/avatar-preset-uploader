@@ -17,6 +17,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal bool filtersExpanded = true;
         internal bool pendingExpanded = true;
         internal bool includePending;
+        internal int pendingGridDraws;
+        internal int regularGridDraws;
         internal int publishHeaderDraws;
         internal int publishTableDraws;
         internal int publishFooterDraws;
@@ -44,11 +46,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 {
                     var layout = PrototypeLayout.Combinations(contentRect.width, contentRect.height,
                         filtersExpanded, false, pendingExpanded, hasPending ? 2 : 0);
-                    GUILayout.BeginArea(contentRect);
-                    PrototypeLayout.DrawCombinationBody(new Rect(0f, 0f, contentRect.width, layout.bodyHeight),
+                    PrototypeLayout.DrawCombinationBody(new Rect(contentRect.x, contentRect.y, contentRect.width, layout.bodyHeight),
                         () => DrawFilters(layout.bodyHeight),
                         () => DrawCards(layout.bodyHeight, contentRect.width - layout.filterWidth));
-                    GUILayout.EndArea();
                 }
                 else
                 {
@@ -98,8 +98,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 ref pendingExpanded, ref includePending,
                 () => GUILayout.Button("Pending actions...", GUILayout.Width(130f)),
                 () => GUILayout.Button("Bulk enabled...", GUILayout.Width(120f)),
-                pendingHeight => DrawGrid(ref pendingScroll, pendingHeight, width),
-                regularHeight => DrawGrid(ref regularScroll, regularHeight, width));
+                pendingHeight => { pendingGridDraws++; DrawGrid(ref pendingScroll, pendingHeight, width); },
+                regularHeight => { regularGridDraws++; DrawGrid(ref regularScroll, regularHeight, width); });
         }
 
         static void DrawGrid(ref Vector2 scroll, float height, float width)
@@ -135,12 +135,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return null;
                 yield return null;
                 AssertContentBelowToolbar(window);
+                Assert.That(window.pendingGridDraws, Is.Zero);
+                Assert.That(window.regularGridDraws, Is.GreaterThan(0));
 
                 window.hasPending = true;
                 window.Repaint();
                 yield return null;
                 yield return null;
                 AssertContentBelowToolbar(window);
+                Assert.That(window.pendingGridDraws, Is.GreaterThan(0));
+                int expandedPendingGridDraws = window.pendingGridDraws;
 
                 window.filtersExpanded = false;
                 window.pendingExpanded = false;
@@ -148,6 +152,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return null;
                 yield return null;
                 AssertContentBelowToolbar(window);
+                Assert.That(window.pendingGridDraws, Is.EqualTo(expandedPendingGridDraws));
+                Assert.That(window.regularGridDraws, Is.GreaterThan(0));
 
                 window.tab = 2;
                 window.hasPending = false;

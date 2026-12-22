@@ -585,17 +585,15 @@ namespace UdonWorks.AvatarPresetUploader
             var layout = PrototypeLayout.Combinations(contentRect.width, contentRect.height, settings.filtersExpanded, selected != null && selected.wasPresent, settings.pendingReviewExpanded, pendingCount);
             float detailHeight = layout.detailHeight;
             float bodyHeight = layout.bodyHeight;
-            GUILayout.BeginArea(contentRect);
             float filterWidth = layout.filterWidth;
-            PrototypeLayout.DrawCombinationBody(new Rect(0, 0, contentRect.width, bodyHeight),
+            PrototypeLayout.DrawCombinationBody(new Rect(contentRect.x, contentRect.y, contentRect.width, bodyHeight),
                 () => DrawFilters(bodyHeight, filterWidth),
                 () => DrawCards(bodyHeight, contentRect.width - filterWidth));
             if (selected != null && selected.wasPresent)
             {
-                var detailRect = new Rect(0, bodyHeight + 3, contentRect.width, detailHeight);
+                var detailRect = new Rect(contentRect.x, contentRect.y + bodyHeight + 3, contentRect.width, detailHeight);
                 GUILayout.BeginArea(detailRect); DrawDetail(selected); GUILayout.EndArea();
             }
-            GUILayout.EndArea();
         }
         void DrawFilters(float availableHeight, float filterWidth)
         {

@@ -54,17 +54,15 @@ namespace UdonWorks.AvatarPresetUploader
 
         public static void DrawPublishFrame(Rect rect, float headerHeight, float footerHeight, Action drawHeader, Action<float> drawTable, Action drawFooter)
         {
-            GUILayout.BeginArea(rect);
-            GUILayout.BeginArea(new Rect(0f, 0f, rect.width, headerHeight), EditorStyles.toolbar);
+            GUILayout.BeginArea(new Rect(rect.x, rect.y, rect.width, headerHeight), EditorStyles.toolbar);
             drawHeader();
             GUILayout.EndArea();
             float tableHeight = Mathf.Max(0f, rect.height - headerHeight - footerHeight);
-            GUILayout.BeginArea(new Rect(0f, headerHeight, rect.width, tableHeight));
+            GUILayout.BeginArea(new Rect(rect.x, rect.y + headerHeight, rect.width, tableHeight));
             drawTable(tableHeight);
             GUILayout.EndArea();
-            GUILayout.BeginArea(new Rect(0f, rect.height - footerHeight, rect.width, footerHeight), EditorStyles.toolbar);
+            GUILayout.BeginArea(new Rect(rect.x, rect.y + rect.height - footerHeight, rect.width, footerHeight), EditorStyles.toolbar);
             drawFooter();
-            GUILayout.EndArea();
             GUILayout.EndArea();
         }
 
