@@ -683,12 +683,14 @@ namespace UdonWorks.AvatarPresetUploader
                 ref settings.pendingReviewExpanded, ref settings.includePending,
                 () => { if (GUILayout.Button("Pending actions...", GUILayout.Width(130))) PendingMenu(filtered, pending); },
                 () => { if (GUILayout.Button("Bulk enabled...", GUILayout.Width(120))) EnabledMenu(); },
-                pendingHeight => DrawCardGrid(pending, ref pendingCardsScroll, "No pending combinations match these filters.", pendingHeight, availableWidth),
+                (pendingHeight, visible) => DrawCardGrid(pending, ref pendingCardsScroll, "No pending combinations match these filters.", pendingHeight, availableWidth, visible),
                 regularHeight => DrawCardGrid(regular, ref regularCardsScroll, emptyMessage, regularHeight, availableWidth));
         }
-        void DrawCardGrid(List<CombinationRecord> cards, ref Vector2 scroll, string emptyMessage, float viewportHeight, float availableWidth)
+        void DrawCardGrid(List<CombinationRecord> cards, ref Vector2 scroll, string emptyMessage, float viewportHeight, float availableWidth, bool visible = true)
         {
-            viewportHeight = Mathf.Max(38, viewportHeight); var viewport = GUILayoutUtility.GetRect(availableWidth, viewportHeight, GUILayout.ExpandWidth(true), GUILayout.Height(viewportHeight));
+            viewportHeight = visible ? Mathf.Max(38, viewportHeight) : 0f;
+            var viewport = GUILayoutUtility.GetRect(availableWidth, viewportHeight, GUILayout.ExpandWidth(true), GUILayout.Height(viewportHeight));
+            if (!visible) return;
             bool deselectClick = Event.current.type == EventType.MouseDown && Event.current.button == 0 && viewport.Contains(Event.current.mousePosition);
             drawnCardRects.Clear();
             int columns = Mathf.Max(1, Mathf.FloorToInt((availableWidth - 8) / 164)); int rowCount = (cards.Count + columns - 1) / columns;

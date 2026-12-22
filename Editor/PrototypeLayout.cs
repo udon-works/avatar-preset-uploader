@@ -32,7 +32,7 @@ namespace UdonWorks.AvatarPresetUploader
 
         public static void DrawCombinationCards(float availableHeight, int matchingCount, int pendingCount,
             ref bool pendingExpanded, ref bool includePending, Action drawPendingActions,
-            Action drawBulkActions, Action<float> drawPendingGrid, Action<float> drawRegularGrid)
+            Action drawBulkActions, Action<float, bool> drawPendingGrid, Action<float> drawRegularGrid)
         {
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.Height(availableHeight));
             EditorGUILayout.BeginHorizontal();
@@ -41,13 +41,15 @@ namespace UdonWorks.AvatarPresetUploader
             drawBulkActions();
             EditorGUILayout.EndHorizontal();
             GUILayout.Label(pendingCount + " decision(s) pending. Recommendations are not confirmed.", EditorStyles.miniLabel);
-            if (pendingCount > 0)
-                pendingExpanded = EditorGUILayout.Foldout(pendingExpanded, "Pending Review (" + pendingCount + ")", true, EditorStyles.foldoutHeader);
+            var pendingFoldoutRect = GUILayoutUtility.GetRect(1f,
+                pendingCount > 0 ? EditorGUIUtility.singleLineHeight : 0f, GUILayout.ExpandWidth(true));
+            var pendingLabel = pendingCount > 0 ? new GUIContent("Pending Review (" + pendingCount + ")") : GUIContent.none;
+            pendingExpanded = EditorGUI.Foldout(pendingFoldoutRect, pendingExpanded, pendingLabel, true, EditorStyles.foldoutHeader);
             includePending = EditorGUILayout.ToggleLeft("Include pending in regular list", includePending);
             float listsHeight = Mathf.Max(0f, availableHeight - 54f - (pendingCount > 0 ? 22f : 0f));
             float pendingHeight = pendingCount > 0 && pendingExpanded ? listsHeight * .5f : 0f;
             float regularHeight = listsHeight - pendingHeight;
-            if (pendingHeight > 0f) drawPendingGrid(pendingHeight);
+            drawPendingGrid(pendingHeight, pendingHeight > 0f);
             drawRegularGrid(regularHeight);
             EditorGUILayout.EndVertical();
         }
