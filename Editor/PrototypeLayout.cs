@@ -30,6 +30,44 @@ namespace UdonWorks.AvatarPresetUploader
             GUILayout.EndArea();
         }
 
+        public static void DrawCombinationCards(float availableHeight, int matchingCount, int pendingCount,
+            ref bool pendingExpanded, ref bool includePending, Action drawPendingActions,
+            Action drawBulkActions, Action<float> drawPendingGrid, Action<float> drawRegularGrid)
+        {
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.Height(availableHeight));
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.Label(matchingCount + " matching combination(s)", EditorStyles.boldLabel);
+            using (new EditorGUI.DisabledScope(pendingCount == 0)) drawPendingActions();
+            drawBulkActions();
+            EditorGUILayout.EndHorizontal();
+            GUILayout.Label(pendingCount + " decision(s) pending. Recommendations are not confirmed.", EditorStyles.miniLabel);
+            if (pendingCount > 0)
+                pendingExpanded = EditorGUILayout.Foldout(pendingExpanded, "Pending Review (" + pendingCount + ")", true, EditorStyles.foldoutHeader);
+            includePending = EditorGUILayout.ToggleLeft("Include pending in regular list", includePending);
+            float listsHeight = Mathf.Max(0f, availableHeight - 54f - (pendingCount > 0 ? 22f : 0f));
+            float pendingHeight = pendingCount > 0 && pendingExpanded ? listsHeight * .5f : 0f;
+            float regularHeight = listsHeight - pendingHeight;
+            if (pendingHeight > 0f) drawPendingGrid(pendingHeight);
+            drawRegularGrid(regularHeight);
+            EditorGUILayout.EndVertical();
+        }
+
+        public static void DrawPublishFrame(Rect rect, float headerHeight, float footerHeight, Action drawHeader, Action<float> drawTable, Action drawFooter)
+        {
+            GUILayout.BeginArea(rect);
+            GUILayout.BeginArea(new Rect(0f, 0f, rect.width, headerHeight), EditorStyles.toolbar);
+            drawHeader();
+            GUILayout.EndArea();
+            float tableHeight = Mathf.Max(0f, rect.height - headerHeight - footerHeight);
+            GUILayout.BeginArea(new Rect(0f, headerHeight, rect.width, tableHeight));
+            drawTable(tableHeight);
+            GUILayout.EndArea();
+            GUILayout.BeginArea(new Rect(0f, rect.height - footerHeight, rect.width, footerHeight), EditorStyles.toolbar);
+            drawFooter();
+            GUILayout.EndArea();
+            GUILayout.EndArea();
+        }
+
         public static CombinationLayoutMetrics Combinations(float width, float height, bool filtersExpanded, bool hasDetail, bool pendingExpanded, int pendingCount)
         {
             float detail = hasDetail ? Mathf.Min(142, Mathf.Max(112, height * .23f)) : 0;

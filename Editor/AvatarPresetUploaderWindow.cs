@@ -680,21 +680,13 @@ namespace UdonWorks.AvatarPresetUploader
         void DrawCards(float availableHeight, float availableWidth)
         {
             var filtered = Visible(); var pending = CombinationFilterEngine.PendingReview(filtered); var regular = CombinationFilterEngine.Regular(filtered, settings.includePending);
-            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.Height(availableHeight)); EditorGUILayout.BeginHorizontal(); GUILayout.Label(filtered.Count + " matching combination(s)", EditorStyles.boldLabel);
-            using (new EditorGUI.DisabledScope(pending.Count == 0)) if (GUILayout.Button("Pending actions...", GUILayout.Width(130))) PendingMenu(filtered, pending);
-            if (GUILayout.Button("Bulk enabled...", GUILayout.Width(120))) EnabledMenu(); EditorGUILayout.EndHorizontal();
-            GUILayout.Label(pending.Count + " decision(s) pending. Recommendations are not confirmed.", EditorStyles.miniLabel);
-            if (pending.Count > 0)
-            {
-                settings.pendingReviewExpanded = EditorGUILayout.Foldout(settings.pendingReviewExpanded, "Pending Review (" + pending.Count + ")", true, EditorStyles.foldoutHeader);
-            }
-            settings.includePending = EditorGUILayout.ToggleLeft("Include pending in regular list", settings.includePending);
-            float listsHeight = Mathf.Max(0, availableHeight - 54 - (pending.Count > 0 ? 22 : 0));
-            float pendingHeight = pending.Count > 0 && settings.pendingReviewExpanded ? listsHeight * .5f : 0;
-            float regularHeight = listsHeight - pendingHeight;
-            if (pendingHeight > 0) DrawCardGrid(pending, ref pendingCardsScroll, "No pending combinations match these filters.", pendingHeight, availableWidth);
             string emptyMessage = filtered.Count == 0 ? "No combinations match these filters." : "No confirmed combinations match these filters.";
-            DrawCardGrid(regular, ref regularCardsScroll, emptyMessage, regularHeight, availableWidth); EditorGUILayout.EndVertical();
+            PrototypeLayout.DrawCombinationCards(availableHeight, filtered.Count, pending.Count,
+                ref settings.pendingReviewExpanded, ref settings.includePending,
+                () => { if (GUILayout.Button("Pending actions...", GUILayout.Width(130))) PendingMenu(filtered, pending); },
+                () => { if (GUILayout.Button("Bulk enabled...", GUILayout.Width(120))) EnabledMenu(); },
+                pendingHeight => DrawCardGrid(pending, ref pendingCardsScroll, "No pending combinations match these filters.", pendingHeight, availableWidth),
+                regularHeight => DrawCardGrid(regular, ref regularCardsScroll, emptyMessage, regularHeight, availableWidth));
         }
         void DrawCardGrid(List<CombinationRecord> cards, ref Vector2 scroll, string emptyMessage, float viewportHeight, float availableWidth)
         {
@@ -807,27 +799,30 @@ namespace UdonWorks.AvatarPresetUploader
             int selectedOperations = settings.platforms.Count(p => p.selected && IsEligible(p.combinationId));
             var runOperations = settings.platforms.Where(p => settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(p))).ToList();
             int completed = runOperations.Count(p => p.upload == OperationStatus.Uploaded || p.build == OperationStatus.BuildFailed || p.upload == OperationStatus.UploadFailed || p.upload == OperationStatus.Canceled);
-            GUILayout.BeginArea(contentRect);
-            GUILayout.BeginArea(new Rect(0, 0, contentRect.width, head), EditorStyles.toolbar);
-            GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel);
-            GUILayout.Label("Eligible avatars " + eligible.Count + "   Selected avatars " + selectedAvatars, EditorStyles.miniLabel);
-            GUILayout.Label("Platform operations " + selectedOperations + " selected   Run " + completed + "/" + runOperations.Count + "   Pending excluded " + pending, EditorStyles.miniLabel);
-            if (settings.sharedFailurePaused) GUILayout.Label("PAUSED · shared demo failure · Resume in footer", EditorStyles.boldLabel); GUILayout.EndArea();
-            float tableHeight = Mathf.Max(0, contentRect.height - head - foot);
-            GUILayout.BeginArea(new Rect(0, head, contentRect.width, tableHeight)); DrawTable(eligible, tableHeight); GUILayout.EndArea();
-            GUILayout.BeginArea(new Rect(0, contentRect.height - foot, contentRect.width, foot), EditorStyles.toolbar); GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Targets ▾", EditorStyles.toolbarButton, GUILayout.Width(78))) SelectionMenu();
-            if (GUILayout.Button("Reset", EditorStyles.toolbarButton, GUILayout.Width(58))) ResetSelections();
-            if (GUILayout.Button("Failure ▾", EditorStyles.toolbarButton, GUILayout.Width(78))) FailureMenu();
-            if (GUILayout.Button("Obsolete", EditorStyles.toolbarButton, GUILayout.Width(82))) { settings.showObsolete = !settings.showObsolete; Save("Toggle obsolete uploads"); }
-            if (GUILayout.Button(followActiveRows ? "Following" : "Follow rows", EditorStyles.toolbarButton, GUILayout.Width(92))) followActiveRows = true;
-            GUILayout.FlexibleSpace();
-            if (settings.sharedFailurePaused && GUILayout.Button("Resume demo", GUILayout.Width(112))) { DemoPipeline.ResumeAfterSharedFailure(settings); Save("Resume shared demo run"); }
-            if (DemoPipeline.HasWork(settings)) { if (GUILayout.Button("Cancel", GUILayout.Width(78))) { DemoPipeline.Cancel(settings); Save("Cancel simulation"); } }
-            else using (new EditorGUI.DisabledScope(selectedOperations == 0))
-                if (GUILayout.Button("Run demo", GUILayout.Width(Mathf.Min(150, contentRect.width * .24f)))) StartSimulation();
-            GUILayout.EndHorizontal(); GUILayout.EndArea();
-            GUILayout.EndArea();
+            PrototypeLayout.DrawPublishFrame(contentRect, head, foot,
+                () =>
+                {
+                    GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel);
+                    GUILayout.Label("Eligible avatars " + eligible.Count + "   Selected avatars " + selectedAvatars, EditorStyles.miniLabel);
+                    GUILayout.Label("Platform operations " + selectedOperations + " selected   Run " + completed + "/" + runOperations.Count + "   Pending excluded " + pending, EditorStyles.miniLabel);
+                    if (settings.sharedFailurePaused) GUILayout.Label("PAUSED · shared demo failure · Resume in footer", EditorStyles.boldLabel);
+                },
+                tableHeight => DrawTable(eligible, tableHeight),
+                () =>
+                {
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Targets ▾", EditorStyles.toolbarButton, GUILayout.Width(78))) SelectionMenu();
+                    if (GUILayout.Button("Reset", EditorStyles.toolbarButton, GUILayout.Width(58))) ResetSelections();
+                    if (GUILayout.Button("Failure ▾", EditorStyles.toolbarButton, GUILayout.Width(78))) FailureMenu();
+                    if (GUILayout.Button("Obsolete", EditorStyles.toolbarButton, GUILayout.Width(82))) { settings.showObsolete = !settings.showObsolete; Save("Toggle obsolete uploads"); }
+                    if (GUILayout.Button(followActiveRows ? "Following" : "Follow rows", EditorStyles.toolbarButton, GUILayout.Width(92))) followActiveRows = true;
+                    GUILayout.FlexibleSpace();
+                    if (settings.sharedFailurePaused && GUILayout.Button("Resume demo", GUILayout.Width(112))) { DemoPipeline.ResumeAfterSharedFailure(settings); Save("Resume shared demo run"); }
+                    if (DemoPipeline.HasWork(settings)) { if (GUILayout.Button("Cancel", GUILayout.Width(78))) { DemoPipeline.Cancel(settings); Save("Cancel simulation"); } }
+                    else using (new EditorGUI.DisabledScope(selectedOperations == 0))
+                        if (GUILayout.Button("Run demo", GUILayout.Width(Mathf.Min(150, contentRect.width * .24f)))) StartSimulation();
+                    GUILayout.EndHorizontal();
+                });
             if (settings.showObsolete) DrawObsolete();
         }
         void DrawTable(List<CombinationRecord> eligible, float height)

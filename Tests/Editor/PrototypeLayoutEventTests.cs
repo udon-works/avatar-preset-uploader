@@ -16,6 +16,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal bool hasPending;
         internal bool filtersExpanded = true;
         internal bool pendingExpanded = true;
+        internal bool includePending;
+        internal int publishHeaderDraws;
+        internal int publishTableDraws;
+        internal int publishFooterDraws;
+        internal float publishTableHeight;
         Vector2 filterScroll;
         Vector2 pendingScroll;
         Vector2 regularScroll;
@@ -35,13 +40,38 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             else
             {
                 contentRect = PrototypeLayout.ReserveContentRect();
-                var layout = PrototypeLayout.Combinations(contentRect.width, contentRect.height,
-                    filtersExpanded, false, pendingExpanded, hasPending ? 2 : 0);
-                GUILayout.BeginArea(contentRect);
-                PrototypeLayout.DrawCombinationBody(new Rect(0f, 0f, contentRect.width, layout.bodyHeight),
-                    () => DrawFilters(layout.bodyHeight),
-                    () => DrawCards(layout.bodyHeight, contentRect.width - layout.filterWidth));
-                GUILayout.EndArea();
+                if (tab == 1)
+                {
+                    var layout = PrototypeLayout.Combinations(contentRect.width, contentRect.height,
+                        filtersExpanded, false, pendingExpanded, hasPending ? 2 : 0);
+                    GUILayout.BeginArea(contentRect);
+                    PrototypeLayout.DrawCombinationBody(new Rect(0f, 0f, contentRect.width, layout.bodyHeight),
+                        () => DrawFilters(layout.bodyHeight),
+                        () => DrawCards(layout.bodyHeight, contentRect.width - layout.filterWidth));
+                    GUILayout.EndArea();
+                }
+                else
+                {
+                    PrototypeLayout.DrawPublishFrame(contentRect, 76f, 54f,
+                        () =>
+                        {
+                            publishHeaderDraws++;
+                            GUILayout.Label("Build & Publish", EditorStyles.boldLabel);
+                        },
+                        tableHeight =>
+                        {
+                            publishTableDraws++;
+                            publishTableHeight = tableHeight;
+                            GUILayout.Label("Table viewport", GUILayout.Height(tableHeight));
+                        },
+                        () =>
+                        {
+                            publishFooterDraws++;
+                            GUILayout.BeginHorizontal();
+                            GUILayout.Button("Run demo");
+                            GUILayout.EndHorizontal();
+                        });
+                }
             }
         }
 
@@ -64,19 +94,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         void DrawCards(float height, float width)
         {
-            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.Height(height));
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Label(hasPending ? "4 matching combinations" : "2 matching combinations", EditorStyles.boldLabel);
-            using (new EditorGUI.DisabledScope(!hasPending)) GUILayout.Button("Pending actions...", GUILayout.Width(130f));
-            GUILayout.Button("Bulk enabled...", GUILayout.Width(120f));
-            EditorGUILayout.EndHorizontal();
-            GUILayout.Label(hasPending ? "2 decision(s) pending." : "0 decision(s) pending.", EditorStyles.miniLabel);
-            if (hasPending) pendingExpanded = EditorGUILayout.Foldout(pendingExpanded, "Pending Review (2)", true);
-            GUILayout.Toggle(false, "Include pending in regular list");
-            float listsHeight = Mathf.Max(0f, height - 76f);
-            if (hasPending && pendingExpanded) DrawGrid(ref pendingScroll, listsHeight * .5f, width);
-            DrawGrid(ref regularScroll, hasPending && pendingExpanded ? listsHeight * .5f : listsHeight, width);
-            EditorGUILayout.EndVertical();
+            PrototypeLayout.DrawCombinationCards(height, hasPending ? 4 : 2, hasPending ? 2 : 0,
+                ref pendingExpanded, ref includePending,
+                () => GUILayout.Button("Pending actions...", GUILayout.Width(130f)),
+                () => GUILayout.Button("Bulk enabled...", GUILayout.Width(120f)),
+                pendingHeight => DrawGrid(ref pendingScroll, pendingHeight, width),
+                regularHeight => DrawGrid(ref regularScroll, regularHeight, width));
         }
 
         static void DrawGrid(ref Vector2 scroll, float height, float width)
@@ -96,6 +119,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var window = ScriptableObject.CreateInstance<PrototypeLayoutEventWindow>();
             try
             {
+                window.wantsMouseMove = true;
                 window.position = new Rect(80f, 80f, 720f, 560f);
                 window.ShowUtility();
                 yield return null;
@@ -128,6 +152,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 window.tab = 2;
                 window.hasPending = false;
                 window.position = new Rect(80f, 80f, 620f, 440f);
+                window.Focus();
+                yield return null;
                 window.SendEvent(new Event { type = EventType.MouseMove, mousePosition = new Vector2(300f, 300f) });
                 window.Repaint();
                 yield return null;
@@ -137,6 +163,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 AssertContentBelowToolbar(window);
                 Assert.That(window.contentRect.width, Is.EqualTo(window.position.width).Within(1f));
                 Assert.That(window.contentRect.yMax, Is.LessThanOrEqualTo(window.position.height + 1f));
+                Assert.That(window.publishHeaderDraws, Is.GreaterThan(0));
+                Assert.That(window.publishTableDraws, Is.GreaterThan(0));
+                Assert.That(window.publishFooterDraws, Is.GreaterThan(0));
+                Assert.That(window.publishTableHeight, Is.EqualTo(window.contentRect.height - 130f).Within(1f));
             }
             finally
             {
