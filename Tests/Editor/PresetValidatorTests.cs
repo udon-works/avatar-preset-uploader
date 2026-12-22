@@ -722,8 +722,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(width - splitListWidth, Is.GreaterThanOrEqualTo(250), "Error details retain at least a 250 px panel at the supported minimum width.");
             var visibleRows = PrototypeLayout.VisiblePublishRows(420, rowViewport.height, 500);
             Assert.That(visibleRows.x, Is.EqualTo(10));
-            Assert.That(visibleRows.y, Is.EqualTo(17));
-            Assert.That(visibleRows.y - visibleRows.x, Is.LessThan(500), "Only rows intersecting the fixed-header viewport are drawn.");
+            Assert.That(visibleRows.y, Is.EqualTo(Mathf.CeilToInt((420f + rowViewport.height) / 42f)));
+            Assert.That(visibleRows.x, Is.InRange(0, 500));
+            Assert.That(visibleRows.y, Is.InRange(visibleRows.x, 500));
+            Assert.That(visibleRows.y - visibleRows.x, Is.LessThan(500), "Only rows intersecting the expanding table viewport are drawn.");
         }
 
         [Test]
