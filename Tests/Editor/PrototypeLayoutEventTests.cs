@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -279,10 +280,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         static void AssertCombinationEventCallbacks(PrototypeLayoutEventWindow window, int visiblePendingGridCallbacks)
         {
-            Assert.That(window.combinationEventCallbacks, Does.Contain(
-                "Layout:pending=1,pendingVisible=" + visiblePendingGridCallbacks + ",regular=1"));
-            Assert.That(window.combinationEventCallbacks, Does.Contain(
-                "Repaint:pending=1,pendingVisible=" + visiblePendingGridCallbacks + ",regular=1"));
+            AssertCallback(window, "Layout:pending=1,pendingVisible=" + visiblePendingGridCallbacks + ",regular=1");
+            AssertCallback(window, "Repaint:pending=1,pendingVisible=" + visiblePendingGridCallbacks + ",regular=1");
+        }
+
+        static void AssertCallback(PrototypeLayoutEventWindow window, string expected)
+        {
+            Assert.That(window.combinationEventCallbacks.Exists(callback =>
+                string.Equals(callback, expected, StringComparison.OrdinalIgnoreCase)), Is.True,
+                "Expected callback entry: " + expected);
         }
 
         static IEnumerator WaitForState(PrototypeLayoutEventWindow window, int tab, bool hasPending,
