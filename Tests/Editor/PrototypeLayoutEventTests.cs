@@ -14,8 +14,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal readonly HashSet<EventType> observedEvents = new HashSet<EventType>();
         internal Rect toolbarRect;
         internal Rect contentRect;
+        internal Rect pendingViewport;
+        internal Rect regularViewport;
+        internal Rect detailRect;
         internal int tab;
         internal bool hasPending;
+        internal bool hasDetail;
         internal bool filtersExpanded = true;
         internal bool pendingExpanded = true;
         internal bool includePending;
@@ -25,6 +29,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal int publishHeaderDraws;
         internal int publishTableDraws;
         internal int publishFooterDraws;
+        internal Rect publishHeaderRect;
+        internal Rect publishFooterRect;
         internal float publishTableHeight;
         internal readonly List<string> layoutTrace = new List<string>();
         internal readonly List<string> combinationEventCallbacks = new List<string>();
@@ -32,6 +38,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         bool hasQueuedState;
         int queuedTab;
         bool queuedHasPending;
+        bool queuedHasDetail;
         bool queuedFiltersExpanded;
         bool queuedPendingExpanded;
         Vector2 filterScroll;
@@ -44,6 +51,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             {
                 tab = queuedTab;
                 hasPending = queuedHasPending;
+                hasDetail = queuedHasDetail;
                 filtersExpanded = queuedFiltersExpanded;
                 pendingExpanded = queuedPendingExpanded;
                 hasQueuedState = false;
@@ -64,66 +72,74 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             }
             else
             {
-                contentRect = PrototypeLayout.ReserveContentRect();
                 if (tab == 1)
                 {
-                    var layout = PrototypeLayout.Combinations(contentRect.width, contentRect.height,
-                        filtersExpanded, false, pendingExpanded, hasPending ? 2 : 0);
-                    PrototypeLayout.DrawCombinationBody(new Rect(contentRect.x, contentRect.y, contentRect.width, layout.bodyHeight),
-                        () => DrawFilters(layout.bodyHeight),
-                        () => DrawCards(layout.bodyHeight, contentRect.width - layout.filterWidth));
+                    float filterWidth = filtersExpanded ? Mathf.Clamp(position.width * .29f, 165f, 260f) : 32f;
+                    PrototypeLayout.DrawCombinationBody(hasDetail,
+                        () => DrawFilters(filterWidth),
+                        () => DrawCards(position.width - filterWidth),
+                        () =>
+                        {
+                            GUILayout.Label("Selected detail");
+                            if (Event.current.type == EventType.Repaint) detailRect = GUILayoutUtility.GetLastRect();
+                        });
                     combinationEventCallbacks.Add(Event.current.type + ":pending=" + (pendingGridDraws - pendingAtEventStart) +
                         ",pendingVisible=" + (pendingGridVisibleDraws - pendingVisibleAtEventStart) +
                         ",regular=" + (regularGridDraws - regularAtEventStart));
                 }
                 else
                 {
-                    PrototypeLayout.DrawPublishFrame(contentRect, 76f, 54f,
+                    PrototypeLayout.DrawPublishFrame(54f,
                         () =>
                         {
                             publishHeaderDraws++;
                             GUILayout.Label("Build & Publish", EditorStyles.boldLabel);
+                            if (Event.current.type == EventType.Repaint) publishHeaderRect = GUILayoutUtility.GetLastRect();
                         },
-                        tableHeight =>
+                        () => PrototypeLayout.DrawPublishViewport(tableRect =>
                         {
                             publishTableDraws++;
-                            publishTableHeight = tableHeight;
-                            GUILayout.Label("Table viewport", GUILayout.Height(tableHeight));
-                        },
+                            contentRect = tableRect;
+                            publishTableHeight = tableRect.height;
+                            GUI.Label(tableRect, "Table viewport");
+                        }),
                         () =>
                         {
                             publishFooterDraws++;
                             GUILayout.BeginHorizontal();
                             GUILayout.Button("Run demo");
                             GUILayout.EndHorizontal();
+                            if (Event.current.type == EventType.Repaint) publishFooterRect = GUILayoutUtility.GetLastRect();
                         });
                 }
             }
             if (Event.current.type == EventType.Repaint)
-                repaintedStates.Add(StateKey(tab, hasPending, filtersExpanded, pendingExpanded));
+                repaintedStates.Add(StateKey(tab, hasPending, hasDetail, filtersExpanded, pendingExpanded));
         }
 
-        internal static string StateKey(int tab, bool hasPending, bool filtersExpanded, bool pendingExpanded)
+        internal static string StateKey(int tab, bool hasPending, bool hasDetail, bool filtersExpanded, bool pendingExpanded)
         {
-            return tab + ":" + hasPending + ":" + filtersExpanded + ":" + pendingExpanded;
+            return tab + ":" + hasPending + ":" + hasDetail + ":" + filtersExpanded + ":" + pendingExpanded;
         }
 
-        internal void QueueState(int nextTab, bool nextHasPending, bool nextFiltersExpanded, bool nextPendingExpanded)
+        internal void QueueState(int nextTab, bool nextHasPending, bool nextFiltersExpanded, bool nextPendingExpanded, bool nextHasDetail = false)
         {
             queuedTab = nextTab;
             queuedHasPending = nextHasPending;
+            queuedHasDetail = nextHasDetail;
             queuedFiltersExpanded = nextFiltersExpanded;
             queuedPendingExpanded = nextPendingExpanded;
             hasQueuedState = true;
         }
 
-        void DrawFilters(float height)
+        void DrawFilters(float filterWidth)
         {
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(190f), GUILayout.Height(height));
-            filtersExpanded = EditorGUILayout.Foldout(filtersExpanded, "Filters", true);
-            if (filtersExpanded)
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(filterWidth), GUILayout.ExpandHeight(true));
+            bool filtersWereExpanded = filtersExpanded;
+            filtersExpanded = EditorGUILayout.Foldout(filtersWereExpanded, "Filters", true);
+            if (filtersWereExpanded)
             {
-                filterScroll = EditorGUILayout.BeginScrollView(filterScroll, GUILayout.ExpandHeight(true));
+                filterScroll = EditorGUILayout.BeginScrollView(filterScroll, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.Toolbar(0, new[] { "Search", "Options" });
                 GUILayout.Button("Reset", GUILayout.Width(58f));
@@ -134,39 +150,33 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             EditorGUILayout.EndVertical();
         }
 
-        void DrawCards(float height, float width)
+        void DrawCards(float width)
         {
-            PrototypeLayout.DrawCombinationCards(height, hasPending ? 4 : 2, hasPending ? 2 : 0,
+            PrototypeLayout.DrawCombinationCards(hasPending ? 4 : 2, hasPending ? 2 : 0,
                 ref pendingExpanded, ref includePending,
                 () => GUILayout.Button("Pending actions...", GUILayout.Width(130f)),
                 () => GUILayout.Button("Bulk enabled...", GUILayout.Width(120f)),
-                (pendingHeight, visible) =>
+                visible =>
                 {
                     pendingGridDraws++;
                     if (visible) pendingGridVisibleDraws++;
-                    DrawGrid(ref pendingScroll, pendingHeight, width, visible);
+                    DrawGrid(ref pendingScroll, width, visible, true);
                 },
-                regularHeight => { regularGridDraws++; DrawGrid(ref regularScroll, regularHeight, width); });
+                () => { regularGridDraws++; DrawGrid(ref regularScroll, width); });
         }
 
-        void DrawGrid(ref Vector2 scroll, float height, float width, bool visible = true)
+        void DrawGrid(ref Vector2 scroll, float width, bool visible = true, bool pending = false)
         {
             Trace("DrawGrid visible=" + visible);
-            float reservedHeight = visible ? Mathf.Max(38f, height) : 0f;
-            Rect viewport;
-            try
+            scroll = PrototypeLayout.DrawGridViewport(scroll, visible, 300f, (viewport, scrollPosition) =>
             {
-                viewport = GUILayoutUtility.GetRect(width, reservedHeight, GUILayout.ExpandWidth(true), GUILayout.Height(reservedHeight));
-            }
-            catch (System.ArgumentException)
-            {
-                Debug.LogError("Prototype layout event trace before DrawGrid failure:\n" + string.Join("\n", layoutTrace));
-                throw;
-            }
-            if (!visible) return;
-            scroll = GUI.BeginScrollView(viewport, scroll, new Rect(0f, 0f, width - 16f, 300f));
-            GUI.Box(new Rect(0f, 0f, 150f, 140f), "Card");
-            GUI.EndScrollView();
+                if (Event.current.type == EventType.Repaint)
+                {
+                    if (pending) pendingViewport = viewport; else regularViewport = viewport;
+                }
+                if (!visible) return;
+                GUI.Box(new Rect(0f, 0f, 150f, 140f), "Card");
+            });
         }
 
         void Trace(string point)
@@ -204,7 +214,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
     public sealed class PrototypeLayoutEventTests
     {
         [UnityTest]
-        public IEnumerator ReservedContentFollowsToolbarAcrossRepaintInputAndResize()
+        public IEnumerator NativeGUILayoutContentFollowsToolbarAcrossRepaintInputAndResize()
         {
             var window = ScriptableObject.CreateInstance<PrototypeLayoutEventWindow>();
             try
@@ -222,24 +232,29 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
                 window.QueueState(1, false, true, true);
                 yield return WaitForState(window, 1, false, true, true);
-                AssertContentBelowToolbar(window);
+                AssertVisibleViewportBelowToolbar(window, window.regularViewport, "regular combinations");
                 Assert.That(window.pendingGridDraws, Is.GreaterThan(0));
                 Assert.That(window.pendingGridVisibleDraws, Is.Zero);
                 Assert.That(window.regularGridDraws, Is.GreaterThan(0));
                 AssertCombinationEventCallbacks(window, 0);
 
-                window.QueueState(1, true, true, true);
-                yield return WaitForState(window, 1, true, true, true);
-                AssertContentBelowToolbar(window);
+                window.repaintedStates.Remove(PrototypeLayoutEventWindow.StateKey(1, true, true, true, true));
+                window.position = new Rect(80f, 80f, 660f, 500f);
+                window.QueueState(1, true, true, true, true);
+                yield return WaitForState(window, 1, true, true, true, true);
+                AssertVisibleViewportBelowToolbar(window, window.regularViewport, "regular combinations");
+                AssertVisibleViewportBelowToolbar(window, window.detailRect, "selected detail");
                 Assert.That(window.pendingGridDraws, Is.GreaterThan(0));
                 Assert.That(window.pendingGridVisibleDraws, Is.GreaterThan(0));
+                AssertVisibleViewportBelowToolbar(window, window.pendingViewport, "pending combinations");
+                AssertVisibleViewportBelowToolbar(window, window.regularViewport, "regular combinations");
                 int expandedPendingGridDraws = window.pendingGridDraws;
                 int expandedVisibleGridDraws = window.pendingGridVisibleDraws;
                 AssertCombinationEventCallbacks(window, 1);
 
-                window.QueueState(1, true, false, false);
-                yield return WaitForState(window, 1, true, false, false);
-                AssertContentBelowToolbar(window);
+                window.QueueState(1, true, false, false, true);
+                yield return WaitForState(window, 1, true, false, false, true);
+                AssertVisibleViewportBelowToolbar(window, window.regularViewport, "regular combinations");
                 Assert.That(window.pendingGridDraws, Is.GreaterThan(expandedPendingGridDraws));
                 Assert.That(window.pendingGridVisibleDraws, Is.EqualTo(expandedVisibleGridDraws));
                 Assert.That(window.regularGridDraws, Is.GreaterThan(0));
@@ -256,13 +271,19 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return null;
 
                 Assert.That(window.observedEvents, Does.Contain(EventType.MouseMove));
-                AssertContentBelowToolbar(window);
-                Assert.That(window.contentRect.width, Is.EqualTo(window.position.width).Within(1f));
+                AssertVisibleViewportBelowToolbar(window, window.contentRect, "publish table");
+                Assert.That(window.contentRect.width, Is.LessThanOrEqualTo(window.position.width + 1f));
                 Assert.That(window.contentRect.yMax, Is.LessThanOrEqualTo(window.position.height + 1f));
                 Assert.That(window.publishHeaderDraws, Is.GreaterThan(0));
                 Assert.That(window.publishTableDraws, Is.GreaterThan(0));
                 Assert.That(window.publishFooterDraws, Is.GreaterThan(0));
-                Assert.That(window.publishTableHeight, Is.EqualTo(window.contentRect.height - 130f).Within(1f));
+                Assert.That(window.publishTableHeight, Is.GreaterThan(0f));
+                Assert.That(window.publishHeaderRect.y, Is.GreaterThanOrEqualTo(window.toolbarRect.yMax));
+                Assert.That(window.contentRect.y, Is.GreaterThan(window.publishHeaderRect.yMax));
+                Assert.That(window.publishFooterRect.y, Is.GreaterThan(window.contentRect.yMax));
+                Assert.That(window.publishFooterRect.width, Is.GreaterThan(0f));
+                Assert.That(window.publishFooterRect.height, Is.GreaterThan(0f));
+                Assert.That(window.publishFooterRect.yMax, Is.LessThanOrEqualTo(window.position.height + 1f));
             }
             finally
             {
@@ -271,11 +292,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             }
         }
 
-        static void AssertContentBelowToolbar(PrototypeLayoutEventWindow window)
+        static void AssertVisibleViewportBelowToolbar(PrototypeLayoutEventWindow window, Rect viewport, string name)
         {
-            Assert.That(window.contentRect.y, Is.GreaterThanOrEqualTo(window.toolbarRect.yMax));
-            Assert.That(window.contentRect.height, Is.GreaterThan(0f));
-            Assert.That(window.contentRect.yMax, Is.LessThanOrEqualTo(window.position.height + 1f));
+            Assert.That(viewport.y, Is.GreaterThanOrEqualTo(window.toolbarRect.yMax), name + " viewport must start below the toolbar");
+            Assert.That(viewport.width, Is.GreaterThan(0f), name + " viewport must have positive width");
+            Assert.That(viewport.height, Is.GreaterThan(0f), name + " viewport must have positive height");
+            Assert.That(viewport.yMax, Is.LessThanOrEqualTo(window.position.height + 1f), name + " viewport must remain inside the window");
         }
 
         static void AssertCombinationEventCallbacks(PrototypeLayoutEventWindow window, int visiblePendingGridCallbacks)
@@ -288,8 +310,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 string.Join("\n", window.combinationEventCallbacks) + "\nLayout trace:\n" +
                 string.Join("\n", window.layoutTrace);
 
-            Assert.That(HasCallback(window, EventType.Layout, 0), Is.True,
-                "Expected one pending and regular grid callback with no resolved pending height during Layout.\n" + diagnostics);
+            Assert.That(HasCallback(window, EventType.Layout, visiblePendingGridCallbacks), Is.True,
+                "Expected pending and regular grid callbacks to match the expanded state during Layout.\n" + diagnostics);
             Assert.That(HasCallback(window, EventType.Repaint, visiblePendingGridCallbacks), Is.True,
                 "Expected pendingVisible=" + visiblePendingGridCallbacks + " during Repaint.\n" + diagnostics);
         }
@@ -325,23 +347,24 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         static IEnumerator WaitForState(PrototypeLayoutEventWindow window, int tab, bool hasPending,
-            bool filtersExpanded, bool pendingExpanded)
+            bool filtersExpanded, bool pendingExpanded, bool hasDetail = false)
         {
             for (int frame = 0; frame < 20; frame++)
             {
                 if (window.tab == tab && window.hasPending == hasPending &&
-                    window.filtersExpanded == filtersExpanded && window.pendingExpanded == pendingExpanded &&
-                    window.repaintedStates.Contains(PrototypeLayoutEventWindow.StateKey(tab, hasPending, filtersExpanded, pendingExpanded)))
+                    window.hasDetail == hasDetail && window.filtersExpanded == filtersExpanded && window.pendingExpanded == pendingExpanded &&
+                    window.repaintedStates.Contains(PrototypeLayoutEventWindow.StateKey(tab, hasPending, hasDetail, filtersExpanded, pendingExpanded)))
                     yield break;
                 window.Repaint();
                 yield return null;
             }
             Assert.That(window.tab, Is.EqualTo(tab));
             Assert.That(window.hasPending, Is.EqualTo(hasPending));
+            Assert.That(window.hasDetail, Is.EqualTo(hasDetail));
             Assert.That(window.filtersExpanded, Is.EqualTo(filtersExpanded));
             Assert.That(window.pendingExpanded, Is.EqualTo(pendingExpanded));
             Assert.That(window.repaintedStates, Does.Contain(
-                PrototypeLayoutEventWindow.StateKey(tab, hasPending, filtersExpanded, pendingExpanded)));
+                PrototypeLayoutEventWindow.StateKey(tab, hasPending, hasDetail, filtersExpanded, pendingExpanded)));
         }
     }
 }

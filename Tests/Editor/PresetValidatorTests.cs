@@ -712,25 +712,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         [TestCase(620f, 440f)]
         [TestCase(1200f, 800f)]
-        public void CombinationListsFitAvailableHeightWithFiltersAndDetail(float width, float height)
+        public void PublishListKeepsFixedHeaderAndVirtualizedRows(float width, float height)
         {
-            var expanded = PrototypeLayout.Combinations(width, height - 112f, true, true, true, 8);
-            Assert.That(expanded.bodyHeight, Is.GreaterThan(0));
-            Assert.That(expanded.detailHeight, Is.GreaterThan(0));
-            Assert.That(expanded.pendingListHeight, Is.GreaterThan(0));
-            Assert.That(expanded.regularListHeight, Is.GreaterThan(0));
-            Assert.That(expanded.bodyHeight + expanded.detailHeight + 8, Is.LessThanOrEqualTo(height - 112f + .01f));
-
-            var collapsedFilters = PrototypeLayout.Combinations(width, height - 112f, false, true, true, 8);
-            Assert.That(collapsedFilters.filterWidth, Is.LessThan(expanded.filterWidth));
-            Assert.That(collapsedFilters.pendingListHeight + collapsedFilters.regularListHeight, Is.EqualTo(expanded.pendingListHeight + expanded.regularListHeight).Within(.01f));
-
-            var collapsedPending = PrototypeLayout.Combinations(width, height - 112f, true, false, false, 8);
-            Assert.That(collapsedPending.pendingListHeight, Is.Zero);
-            Assert.That(collapsedPending.regularListHeight, Is.GreaterThan(expanded.regularListHeight));
-            var rowViewport = PrototypeLayout.PublishRows(width, 300);
+            var rowViewport = PrototypeLayout.PublishRows(width, height);
             Assert.That(rowViewport.y, Is.EqualTo(34));
-            Assert.That(rowViewport.yMax, Is.EqualTo(300));
+            Assert.That(rowViewport.yMax, Is.EqualTo(height));
             float splitListWidth = PrototypeLayout.PublishListWidth(width, true);
             Assert.That(splitListWidth, Is.LessThanOrEqualTo(width));
             Assert.That(width - splitListWidth, Is.GreaterThanOrEqualTo(250), "Error details retain at least a 250 px panel at the supported minimum width.");

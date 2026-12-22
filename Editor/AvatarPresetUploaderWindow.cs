@@ -131,10 +131,11 @@ namespace UdonWorks.AvatarPresetUploader
             }
             else
             {
-                Rect contentRect = PrototypeLayout.ReserveContentRect();
+                EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
                 EditorGUI.BeginChangeCheck();
-                if (tab == 1) DrawCombinations(contentRect); else DrawPublish(contentRect);
+                if (tab == 1) DrawCombinations(); else DrawPublish();
                 if (EditorGUI.EndChangeCheck()) { CombinationEngine.SyncObsoleteUploads(settings); EditorUtility.SetDirty(settings); ScheduleSave(); }
+                EditorGUILayout.EndVertical();
             }
         }
 
@@ -577,31 +578,25 @@ namespace UdonWorks.AvatarPresetUploader
                     () => settings.SetAvatarRoot(null, out _), () => "");
         }
 
-        void DrawCombinations(Rect contentRect)
+        void DrawCombinations()
         {
             RefreshPendingPresentation();
             var selected = settings.FindCombination(settings.selectedCombinationId);
             int pendingCount = settings.combinations.Count(x => x.wasPresent && x.decision == CombinationDecision.Pending);
-            var layout = PrototypeLayout.Combinations(contentRect.width, contentRect.height, settings.filtersExpanded, selected != null && selected.wasPresent, settings.pendingReviewExpanded, pendingCount);
-            float detailHeight = layout.detailHeight;
-            float bodyHeight = layout.bodyHeight;
-            float filterWidth = layout.filterWidth;
-            PrototypeLayout.DrawCombinationBody(new Rect(contentRect.x, contentRect.y, contentRect.width, bodyHeight),
-                () => DrawFilters(bodyHeight, filterWidth),
-                () => DrawCards(bodyHeight, contentRect.width - filterWidth));
-            if (selected != null && selected.wasPresent)
-            {
-                var detailRect = new Rect(contentRect.x, contentRect.y + bodyHeight + 3, contentRect.width, detailHeight);
-                GUILayout.BeginArea(detailRect); DrawDetail(selected); GUILayout.EndArea();
-            }
+            float filterWidth = settings.filtersExpanded ? Mathf.Clamp(position.width * .29f, 165f, 260f) : 32f;
+            PrototypeLayout.DrawCombinationBody(selected != null && selected.wasPresent,
+                () => DrawFilters(filterWidth),
+                () => DrawCards(position.width - filterWidth),
+                () => DrawDetail(selected));
         }
-        void DrawFilters(float availableHeight, float filterWidth)
+        void DrawFilters(float filterWidth)
         {
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(filterWidth), GUILayout.Height(availableHeight));
-            settings.filtersExpanded = EditorGUILayout.Foldout(settings.filtersExpanded, settings.filtersExpanded ? "Filters" : "F", true, EditorStyles.boldLabel);
-            if (settings.filtersExpanded)
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(filterWidth), GUILayout.ExpandHeight(true));
+            bool filtersExpanded = settings.filtersExpanded;
+            settings.filtersExpanded = EditorGUILayout.Foldout(filtersExpanded, filtersExpanded ? "Filters" : "F", true, EditorStyles.boldLabel);
+            if (filtersExpanded)
             {
-                filterScroll = EditorGUILayout.BeginScrollView(filterScroll, GUILayout.ExpandHeight(true));
+                filterScroll = EditorGUILayout.BeginScrollView(filterScroll, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
                 EditorGUILayout.BeginHorizontal(); settings.filterMode = (CombinationFilterMode)GUILayout.Toolbar((int)settings.filterMode, new[] { "Search by Name", "Filter by Options" });
                 if (GUILayout.Button("Reset all", GUILayout.Width(58))) ResetFilters(); EditorGUILayout.EndHorizontal();
                 using (new EditorGUI.DisabledScope(settings.filterMode != CombinationFilterMode.SearchByName)) settings.search = EditorGUILayout.TextField("Name", settings.search);
@@ -613,13 +608,18 @@ namespace UdonWorks.AvatarPresetUploader
                     EditorGUILayout.BeginVertical(EditorStyles.helpBox); EditorGUILayout.BeginHorizontal(); bool open = settings.expandedFilters.Contains(g.id); bool next = EditorGUILayout.Foldout(open, g.name + " · " + GroupModeLabel(g.mode) + " (" + conditions + " condition" + (conditions == 1 ? "" : "s") + ")", true);
                     if (next != open) { if (next) settings.expandedFilters.Add(g.id); else settings.expandedFilters.Remove(g.id); }
                     if (GUILayout.Button(new GUIContent("...", "Group filter actions"), EditorStyles.miniButton, GUILayout.Width(28))) GroupFilterMenu(g); EditorGUILayout.EndHorizontal();
-                    if (!next) { EditorGUILayout.EndVertical(); continue; }
+                    if (!open) { EditorGUILayout.EndVertical(); continue; }
                     if (!showAllGroups.ContainsKey(g.id)) showAllGroups[g.id] = false;
                     bool expanded = showAllGroups[g.id]; int limit = expanded ? g.options.Count : Math.Min(5, g.options.Count);
-                    if (expanded) { string query; groupSearch.TryGetValue(g.id, out query); groupSearch[g.id] = EditorGUILayout.TextField("Search options", query ?? ""); }
+                    string optionQuery = "";
+                    if (expanded)
+                    {
+                        groupSearch.TryGetValue(g.id, out optionQuery);
+                        groupSearch[g.id] = EditorGUILayout.TextField("Search options", optionQuery ?? "");
+                    }
                     for (int i = 0; i < g.options.Count && (expanded || i < limit); i++)
                     {
-                        var o = g.options[i]; if (o == null || expanded && !string.IsNullOrEmpty(groupSearch[g.id]) && o.name.IndexOf(groupSearch[g.id], StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        var o = g.options[i]; if (o == null || expanded && !string.IsNullOrEmpty(optionQuery) && o.name.IndexOf(optionQuery, StringComparison.OrdinalIgnoreCase) < 0) continue;
                         var state = GetOptionFilter(o.id);
                         string mark = state == FilterChoice.Include ? "✓" : state == FilterChoice.Exclude ? "⊖" : "—";
                         Color previousColor = GUI.color;
@@ -644,14 +644,16 @@ namespace UdonWorks.AvatarPresetUploader
                 using (new EditorGUI.DisabledScope(settings.filterMode != CombinationFilterMode.FilterByOptions))
                 if (settings.groups.Any(g => g != null && g.mode == GroupMode.MultipleAllowed))
                 {
-                    settings.advancedMatchingExpanded = EditorGUILayout.Foldout(settings.advancedMatchingExpanded, "Advanced matching", true);
-                    if (settings.advancedMatchingExpanded)
+                    bool advancedMatchingExpanded = settings.advancedMatchingExpanded;
+                    settings.advancedMatchingExpanded = EditorGUILayout.Foldout(advancedMatchingExpanded, "Advanced matching", true);
+                    if (advancedMatchingExpanded)
                         foreach (var group in settings.groups.Where(g => g != null && g.mode == GroupMode.MultipleAllowed))
                             SetGroupMatchAll(group.id, EditorGUILayout.ToggleLeft(group.name + " · " + GroupModeLabel(group.mode) + ": Match all included options", GetGroupMatchAll(group.id)));
                 }
                 DrawSharedFilters();
-                settings.advancedFiltersExpanded = EditorGUILayout.Foldout(settings.advancedFiltersExpanded, "Advanced filters", true);
-                if (settings.advancedFiltersExpanded) settings.uploadFilter = ChoiceToolbar("Freshness / execution", settings.uploadFilter, new[] { "Any", "Not latest", "Latest", "Failed" });
+                bool advancedFiltersExpanded = settings.advancedFiltersExpanded;
+                settings.advancedFiltersExpanded = EditorGUILayout.Foldout(advancedFiltersExpanded, "Advanced filters", true);
+                if (advancedFiltersExpanded) settings.uploadFilter = ChoiceToolbar("Freshness / execution", settings.uploadFilter, new[] { "Any", "Not latest", "Latest", "Failed" });
                 EditorGUILayout.EndScrollView();
             }
             EditorGUILayout.EndVertical();
@@ -675,38 +677,40 @@ namespace UdonWorks.AvatarPresetUploader
             bool changed = CombinationFilterEngine.UpdatePendingReviewPresentation(settings);
             if (changed) { EditorUtility.SetDirty(settings); ScheduleSave(); }
         }
-        void DrawCards(float availableHeight, float availableWidth)
+        void DrawCards(float availableWidth)
         {
             var filtered = Visible(); var pending = CombinationFilterEngine.PendingReview(filtered); var regular = CombinationFilterEngine.Regular(filtered, settings.includePending);
             string emptyMessage = filtered.Count == 0 ? "No combinations match these filters." : "No confirmed combinations match these filters.";
-            PrototypeLayout.DrawCombinationCards(availableHeight, filtered.Count, pending.Count,
+            PrototypeLayout.DrawCombinationCards(filtered.Count, pending.Count,
                 ref settings.pendingReviewExpanded, ref settings.includePending,
                 () => { if (GUILayout.Button("Pending actions...", GUILayout.Width(130))) PendingMenu(filtered, pending); },
                 () => { if (GUILayout.Button("Bulk enabled...", GUILayout.Width(120))) EnabledMenu(); },
-                (pendingHeight, visible) => DrawCardGrid(pending, ref pendingCardsScroll, "No pending combinations match these filters.", pendingHeight, availableWidth, visible),
-                regularHeight => DrawCardGrid(regular, ref regularCardsScroll, emptyMessage, regularHeight, availableWidth));
+                visible => DrawCardGrid(pending, ref pendingCardsScroll, "No pending combinations match these filters.", availableWidth, visible),
+                () => DrawCardGrid(regular, ref regularCardsScroll, emptyMessage, availableWidth));
         }
-        void DrawCardGrid(List<CombinationRecord> cards, ref Vector2 scroll, string emptyMessage, float viewportHeight, float availableWidth, bool visible = true)
+        void DrawCardGrid(List<CombinationRecord> cards, ref Vector2 scroll, string emptyMessage, float availableWidth, bool visible = true)
         {
-            viewportHeight = visible ? Mathf.Max(38, viewportHeight) : 0f;
-            var viewport = GUILayoutUtility.GetRect(availableWidth, viewportHeight, GUILayout.ExpandWidth(true), GUILayout.Height(viewportHeight));
-            if (!visible) return;
-            bool deselectClick = Event.current.type == EventType.MouseDown && Event.current.button == 0 && viewport.Contains(Event.current.mousePosition);
-            drawnCardRects.Clear();
-            int columns = Mathf.Max(1, Mathf.FloorToInt((availableWidth - 8) / 164)); int rowCount = (cards.Count + columns - 1) / columns;
-            scroll = GUI.BeginScrollView(viewport, scroll, new Rect(0, 0, availableWidth - 16, rowCount * 150));
-            int firstRow = Mathf.Clamp(Mathf.FloorToInt(scroll.y / 150), 0, rowCount); int lastRow = Mathf.Clamp(Mathf.CeilToInt((scroll.y + viewportHeight) / 150), firstRow, rowCount);
-            if (cards.Count == 0) GUI.Label(new Rect(6, 6, Mathf.Max(100, availableWidth - 24), 30), emptyMessage, EditorStyles.miniLabel);
-            else for (int i = firstRow * columns; i < Math.Min(cards.Count, lastRow * columns); i += columns)
-                for (int j = 0; j < columns && i + j < cards.Count; j++) DrawCard(cards[i + j], new Rect(j * 164, i / columns * 150, 160, 142));
-            GUI.EndScrollView();
-            if (deselectClick && Event.current.type == EventType.MouseDown && settings.FindCombination(settings.selectedCombinationId) != null)
+            int columns = Mathf.Max(1, Mathf.FloorToInt((availableWidth - 8f) / 164f));
+            int rowCount = (cards.Count + columns - 1) / columns;
+            float contentHeight = Mathf.Max(38f, rowCount * 150f);
+            scroll = PrototypeLayout.DrawGridViewport(scroll, visible, contentHeight, (viewport, scrollPosition) =>
             {
-                Vector2 contentPoint = Event.current.mousePosition - viewport.position + scroll;
-                bool onCard = drawnCardRects.Any(r => r.Contains(contentPoint));
-                bool onScrollbar = Event.current.mousePosition.x >= viewport.xMax - 16;
-                if (!onCard && !onScrollbar) { settings.ClearCombinationSelection(); ClosePreview(); Save("Clear card selection"); Event.current.Use(); }
-            }
+                if (!visible) return;
+                bool deselectClick = Event.current.type == EventType.MouseDown && Event.current.button == 0 && viewport.Contains(Event.current.mousePosition);
+                drawnCardRects.Clear();
+                int firstRow = Mathf.Clamp(Mathf.FloorToInt(scrollPosition.y / 150), 0, rowCount);
+                int lastRow = Mathf.Clamp(Mathf.CeilToInt((scrollPosition.y + position.height) / 150), firstRow, rowCount);
+                if (cards.Count == 0) GUI.Label(new Rect(6, 6, Mathf.Max(100, viewport.width - 24), 30), emptyMessage, EditorStyles.miniLabel);
+                else for (int i = firstRow * columns; i < Math.Min(cards.Count, lastRow * columns); i += columns)
+                    for (int j = 0; j < columns && i + j < cards.Count; j++) DrawCard(cards[i + j], new Rect(j * 164, i / columns * 150, 160, 142));
+                if (deselectClick && Event.current.type == EventType.MouseDown && settings.FindCombination(settings.selectedCombinationId) != null)
+                {
+                    Vector2 contentPoint = Event.current.mousePosition - viewport.position + scrollPosition;
+                    bool onCard = drawnCardRects.Any(r => r.Contains(contentPoint));
+                    bool onScrollbar = Event.current.mousePosition.x >= viewport.xMax - 16;
+                    if (!onCard && !onScrollbar) { settings.ClearCombinationSelection(); ClosePreview(); Save("Clear card selection"); Event.current.Use(); }
+                }
+            });
         }
         void DrawCard(CombinationRecord c, Rect rect)
         {
@@ -790,16 +794,16 @@ namespace UdonWorks.AvatarPresetUploader
             m.AddItem(new GUIContent("All / Enable"), false, () => SetEnabled(true, false)); m.AddItem(new GUIContent("All / Disable"), false, () => SetEnabled(false, false)); m.ShowAsContext();
         }
         void SetEnabled(bool value, bool filtered) { var rows = (filtered ? Visible() : settings.combinations.Where(x => x.wasPresent).ToList()).Where(x => x.decision != CombinationDecision.Pending); foreach (var c in rows) { c.decision = value ? CombinationDecision.Enabled : CombinationDecision.Disabled; c.lastConfirmedEnabled = c.recommendedEnabled = value; } Save("Bulk enabled state"); }
-        void DrawPublish(Rect contentRect)
+        void DrawPublish()
         {
-            const float head = 76, foot = 54;
+            const float foot = 54;
             var eligible = settings.combinations.Where(c => c.wasPresent && c.decision == CombinationDecision.Enabled).ToList();
             int pending = settings.combinations.Count(c => c.wasPresent && c.decision == CombinationDecision.Pending);
             int selectedAvatars = settings.platforms.Where(p => p.selected && IsEligible(p.combinationId)).Select(p => p.combinationId).Distinct().Count();
             int selectedOperations = settings.platforms.Count(p => p.selected && IsEligible(p.combinationId));
             var runOperations = settings.platforms.Where(p => settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(p))).ToList();
             int completed = runOperations.Count(p => p.upload == OperationStatus.Uploaded || p.build == OperationStatus.BuildFailed || p.upload == OperationStatus.UploadFailed || p.upload == OperationStatus.Canceled);
-            PrototypeLayout.DrawPublishFrame(contentRect, head, foot,
+            PrototypeLayout.DrawPublishFrame(foot,
                 () =>
                 {
                     GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel);
@@ -807,7 +811,7 @@ namespace UdonWorks.AvatarPresetUploader
                     GUILayout.Label("Platform operations " + selectedOperations + " selected   Run " + completed + "/" + runOperations.Count + "   Pending excluded " + pending, EditorStyles.miniLabel);
                     if (settings.sharedFailurePaused) GUILayout.Label("PAUSED · shared demo failure · Resume in footer", EditorStyles.boldLabel);
                 },
-                tableHeight => DrawTable(eligible, tableHeight),
+                () => DrawPublishTable(eligible),
                 () =>
                 {
                     GUILayout.BeginHorizontal();
@@ -820,19 +824,36 @@ namespace UdonWorks.AvatarPresetUploader
                     if (settings.sharedFailurePaused && GUILayout.Button("Resume demo", GUILayout.Width(112))) { DemoPipeline.ResumeAfterSharedFailure(settings); Save("Resume shared demo run"); }
                     if (DemoPipeline.HasWork(settings)) { if (GUILayout.Button("Cancel", GUILayout.Width(78))) { DemoPipeline.Cancel(settings); Save("Cancel simulation"); } }
                     else using (new EditorGUI.DisabledScope(selectedOperations == 0))
-                        if (GUILayout.Button("Run demo", GUILayout.Width(Mathf.Min(150, contentRect.width * .24f)))) StartSimulation();
+                        if (GUILayout.Button("Run demo", GUILayout.Width(Mathf.Min(150, position.width * .24f)))) StartSimulation();
                     GUILayout.EndHorizontal();
                 });
             if (settings.showObsolete) DrawObsolete();
         }
-        void DrawTable(List<CombinationRecord> eligible, float height)
+        void DrawPublishTable(List<CombinationRecord> eligible)
         {
-            float width = position.width; bool errors = !string.IsNullOrEmpty(settings.errorCombinationId);
-            float listWidth = PrototypeLayout.PublishListWidth(width, errors); float totalHeight = eligible.Count * 42;
-            var pointer = Event.current.mousePosition;
-            bool pointerInsideList = pointer.x >= 0 && pointer.x < listWidth && pointer.y >= 0 && pointer.y < height;
+            bool errors = !string.IsNullOrEmpty(settings.errorCombinationId);
+            float listWidth = PrototypeLayout.PublishListWidth(position.width, errors);
+            EditorGUILayout.BeginHorizontal(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            EditorGUILayout.BeginVertical(GUILayout.Width(listWidth), GUILayout.ExpandHeight(true));
+            DrawTable(eligible, listWidth);
+            EditorGUILayout.EndVertical();
+            if (errors)
+            {
+                EditorGUILayout.BeginVertical(GUILayout.Width(position.width - listWidth), GUILayout.ExpandHeight(true));
+                DrawError();
+                EditorGUILayout.EndVertical();
+            }
+            EditorGUILayout.EndHorizontal();
+        }
+        void DrawTable(List<CombinationRecord> eligible, float width)
+        {
+            Rect tableRect = Rect.zero;
+            PrototypeLayout.DrawPublishViewport(viewport => tableRect = viewport);
+            float height = tableRect.height; float totalHeight = eligible.Count * 42;
+            var pointer = Event.current.mousePosition - tableRect.position;
+            bool pointerInsideList = pointer.x >= 0 && pointer.x < width && pointer.y >= 0 && pointer.y < height;
             if (pointerInsideList && Event.current.type == EventType.ScrollWheel) followActiveRows = false;
-            if (pointerInsideList && pointer.x >= listWidth - 18 && (Event.current.type == EventType.MouseDown || Event.current.type == EventType.MouseDrag)) followActiveRows = false;
+            if (pointerInsideList && pointer.x >= width - 18 && (Event.current.type == EventType.MouseDown || Event.current.type == EventType.MouseDrag)) followActiveRows = false;
             if (followActiveRows)
             {
                 int active = eligible.FindIndex(c => settings.platforms.Any(p => p.combinationId == c.id && (p.build == OperationStatus.Queued || p.build == OperationStatus.Building || p.upload == OperationStatus.Queued || p.upload == OperationStatus.Uploading || p.upload == OperationStatus.Verifying)));
@@ -842,33 +863,33 @@ namespace UdonWorks.AvatarPresetUploader
                     if (rowTop < tableScrollY || rowTop + 42 > tableScrollY + height - 34) tableScrollY = Mathf.Clamp(rowTop - Mathf.Max(0, height - 76), 0, Mathf.Max(0, totalHeight - (height - 34)));
                 }
             }
-            float contentWidth = listWidth - 16; GUI.Box(new Rect(0, 0, contentWidth, 34), GUIContent.none, EditorStyles.toolbar);
-            GUI.Label(new Rect(8, 0, contentWidth * .29f, 22), "Avatar / execution", EditorStyles.boldLabel);
+            float contentWidth = Mathf.Max(0f, width - 16f); GUI.Box(new Rect(tableRect.x, tableRect.y, contentWidth, 34), GUIContent.none, EditorStyles.toolbar);
+            GUI.Label(new Rect(tableRect.x + 8, tableRect.y, contentWidth * .29f, 22), "Avatar / execution", EditorStyles.boldLabel);
             var eligibleStates = settings.platforms.Where(s => IsEligible(s.combinationId)).ToList();
             bool allSelected = eligibleStates.Count > 0 && eligibleStates.All(s => s.selected);
             bool anySelected = eligibleStates.Any(s => s.selected);
             EditorGUI.showMixedValue = anySelected && !allSelected;
-            bool nextAll = GUI.Toggle(new Rect(contentWidth * .30f, 5, 54, 20), allSelected, "All");
+            bool nextAll = GUI.Toggle(new Rect(tableRect.x + contentWidth * .30f, tableRect.y + 5, 54, 20), allSelected, "All");
             EditorGUI.showMixedValue = false;
             if (nextAll != allSelected) SetAll(nextAll, true);
             float columnStart = contentWidth * .45f;
             float columnStep = contentWidth * .1833333f;
             for (int p = 0; p < Platforms.Length; p++)
             {
-                float x = columnStart + p * columnStep; GUI.Label(new Rect(x, 0, columnStep, 18), PlatformName(Platforms[p]), EditorStyles.boldLabel);
+                float x = tableRect.x + columnStart + p * columnStep; GUI.Label(new Rect(x, tableRect.y, columnStep, 18), PlatformName(Platforms[p]), EditorStyles.boldLabel);
                 var col = settings.platforms.Where(s => s.platform == Platforms[p] && IsEligible(s.combinationId)).ToList();
                 bool all = col.Count > 0 && col.All(s => s.selected); bool any = col.Any(s => s.selected);
                 EditorGUI.showMixedValue = any && !all;
-                bool next = GUI.Toggle(new Rect(x, 17, columnStep, 16), all, "Column");
+                bool next = GUI.Toggle(new Rect(x, tableRect.y + 17, columnStep, 16), all, "Column");
                 EditorGUI.showMixedValue = false;
                 if (next != all) SetColumn(Platforms[p], next);
             }
-            Rect rowViewport = PrototypeLayout.PublishRows(listWidth, height);
-            float rowsHeight = rowViewport.height;
+            Rect rowViewport = PrototypeLayout.PublishRows(width, height);
+            rowViewport.position += tableRect.position;
             var scroll = GUI.BeginScrollView(rowViewport, new Vector2(0, tableScrollY), new Rect(0, 0, contentWidth, totalHeight)); tableScrollY = scroll.y;
-            Vector2Int visibleRows = PrototypeLayout.VisiblePublishRows(tableScrollY, rowsHeight, eligible.Count);
+            Vector2Int visibleRows = PrototypeLayout.VisiblePublishRows(tableScrollY, position.height, eligible.Count);
             for (int i = visibleRows.x; i < visibleRows.y; i++) DrawRow(eligible[i], i, contentWidth);
-            GUI.EndScrollView(); if (errors) DrawError(new Rect(listWidth, 0, width - listWidth, height));
+            GUI.EndScrollView();
         }
         void DrawRow(CombinationRecord c, int i, float width)
         {
@@ -983,28 +1004,30 @@ namespace UdonWorks.AvatarPresetUploader
             }
             Save("Run simulated pipeline");
         }
-        void DrawError(Rect rect)
+        void DrawError()
         {
-            GUILayout.BeginArea(rect, EditorStyles.helpBox);
-            errorDetailScroll = GUILayout.BeginScrollView(errorDetailScroll, GUILayout.Height(Mathf.Max(80, rect.height - 4)));
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            errorDetailScroll = EditorGUILayout.BeginScrollView(errorDetailScroll, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             GUILayout.Label("Error details · DEMO", EditorStyles.boldLabel); var s = settings.FindPlatform(settings.errorCombinationId, settings.errorPlatform);
             if (s != null)
             {
                 GUILayout.Label(settings.DisplayName(settings.FindCombination(s.combinationId)) + " / " + PlatformName(s.platform)); GUILayout.Label("Failed stage: " + (s.build == OperationStatus.BuildFailed ? "Build" : "Upload"));
-                errorScroll = GUILayout.BeginScrollView(errorScroll, GUILayout.Height(75)); GUILayout.Label(s.error, EditorStyles.wordWrappedLabel); GUILayout.EndScrollView();
+                errorScroll = EditorGUILayout.BeginScrollView(errorScroll, GUILayout.Height(75)); GUILayout.Label(s.error, EditorStyles.wordWrappedLabel); EditorGUILayout.EndScrollView();
                 var related = AvatarPresetSettings.Resolve(s.errorTargetId);
                 GUILayout.Label("Related target: " + (related ? related.name : "not identifiable in demo"), EditorStyles.miniLabel);
                 using (new EditorGUI.DisabledScope(!related))
                     if (GUILayout.Button("Select related source object")) Selection.activeGameObject = related;
-                showRawLog = EditorGUILayout.Foldout(showRawLog, "Raw log", true);
-                if (showRawLog) { errorScroll = GUILayout.BeginScrollView(errorScroll, GUILayout.Height(70)); GUILayout.TextArea(s.rawLog); GUILayout.EndScrollView(); }
+                bool rawLogWasShown = showRawLog;
+                showRawLog = EditorGUILayout.Foldout(rawLogWasShown, "Raw log", true);
+                if (rawLogWasShown) { errorScroll = EditorGUILayout.BeginScrollView(errorScroll, GUILayout.Height(70)); GUILayout.TextArea(s.rawLog); EditorGUILayout.EndScrollView(); }
                 if (GUILayout.Button("Copy raw log")) EditorGUIUtility.systemCopyBuffer = s.rawLog; if (GUILayout.Button("Show raw log")) EditorUtility.DisplayDialog("Raw demo log", s.rawLog, "Close");
                 GUILayout.Label("Retry keeps confirmed successful upload stages and requeues only unfinished work.", EditorStyles.wordWrappedMiniLabel);
                 using (new EditorGUI.DisabledScope(DemoPipeline.HasWork(settings)))
                     if (GUILayout.Button("Retry failed / unfinished")) StartSimulation(true);
             }
             if (GUILayout.Button("Previous error")) NavigateError(-1); if (GUILayout.Button("Next error")) NavigateError(1); if (GUILayout.Button("Close")) settings.errorCombinationId = "";
-            GUILayout.EndScrollView(); GUILayout.EndArea();
+            EditorGUILayout.EndScrollView();
+            EditorGUILayout.EndVertical();
         }
         void NavigateError(int dir)
         {
