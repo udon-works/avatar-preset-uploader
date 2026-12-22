@@ -267,7 +267,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             finally
             {
                 window.Close();
-                Object.DestroyImmediate(window);
+                UnityEngine.Object.DestroyImmediate(window);
             }
         }
 
