@@ -49,13 +49,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
     public sealed class CombinationNameFieldEventTests
     {
-        public static IEnumerator ProductionNameRendererKeepsSingleTextAndDelayedEditAcrossEvents()
+        [UnityTest, Explicit("Requires an interactive Unity Editor GUI to dispatch EditorWindow.SendEvent input.")]
+        public IEnumerator ProductionNameRendererKeepsSingleTextAndDelayedEditAcrossEvents()
         {
             var window = ScriptableObject.CreateInstance<CombinationNameFieldEventWindow>();
             window.position = new Rect(160f, 140f, 360f, 300f);
             try
             {
                 window.ShowUtility();
+                window.position = new Rect(160f, 140f, 360f, 300f);
+                window.Focus();
                 window.Repaint();
                 yield return null;
                 Assert.That(window.nameRect.height, Is.GreaterThan(window.lineHeight));
@@ -116,9 +119,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         static IEnumerator TypeCharacter(CombinationNameFieldEventWindow window, char value)
         {
-            window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.End });
+            window.SendEvent(Event.KeyboardEvent("end"));
             yield return null;
-            window.SendEvent(Event.KeyboardEvent(value.ToString()));
+            window.SendEvent(new Event { type = EventType.KeyDown, character = value, keyCode = KeyCode.None });
             yield return null;
             Assert.That(window.focusedName, Is.EqualTo(CombinationNameFieldEventWindow.ControlName));
         }

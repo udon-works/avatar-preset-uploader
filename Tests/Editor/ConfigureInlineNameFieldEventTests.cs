@@ -33,8 +33,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             RefreshViews();
         }
 
-        void OnEnable() { Undo.undoRedoPerformed += RefreshViews; }
-        void OnDisable() { Undo.undoRedoPerformed -= RefreshViews; }
+        void OnEnable() { Undo.undoRedoPerformed += OnUndoRedo; }
+        void OnDisable() { Undo.undoRedoPerformed -= OnUndoRedo; }
+
+        void OnUndoRedo()
+        {
+            if (!settings) return;
+            CombinationEngine.Reconcile(settings);
+            CombinationEngine.SyncObsoleteUploads(settings);
+            RefreshViews();
+        }
 
         void OnGUI()
         {
@@ -189,6 +197,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             try
             {
                 window.ShowUtility();
+                window.position = new Rect(200f, 160f, 620f, 500f);
+                window.Focus();
                 window.Repaint();
                 yield return null;
 
@@ -250,8 +260,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(settings.FindGroup(first.id).options.Select(option => option.id), Is.EqualTo(new[] { firstOption.id, secondOption.id }));
                 Undo.PerformRedo();
                 Assert.That(settings.FindGroup(first.id).options.Select(option => option.id), Is.EqualTo(new[] { secondOption.id, firstOption.id }));
-
-                yield return CombinationNameFieldEventTests.ProductionNameRendererKeepsSingleTextAndDelayedEditAcrossEvents();
             }
             finally
             {
@@ -274,9 +282,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         static IEnumerator TypeCharacter(ConfigureInlineNameEventWindow window, char value, string controlName)
         {
-            window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.End });
+            window.SendEvent(Event.KeyboardEvent("end"));
             yield return null;
-            window.SendEvent(Event.KeyboardEvent(value.ToString()));
+            window.SendEvent(new Event { type = EventType.KeyDown, character = value, keyCode = KeyCode.None });
             yield return null;
             Assert.That(window.focusedName, Is.EqualTo(controlName), TraceMessage(window));
         }
