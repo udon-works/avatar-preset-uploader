@@ -20,8 +20,22 @@ namespace UdonWorks.AvatarPresetUploader
             Action<Rect, Vector2> drawContents)
         {
             Rect viewport = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            return DrawCombinationViewport(scroll, viewport, contentHeight, drawContents);
+        }
+
+        public static Vector2 DrawCombinationViewport(Vector2 scroll, Rect viewport, float contentHeight,
+            Action<Rect, Vector2> drawContents)
+        {
+            float scrollbarGutter = ScrollbarGutter(GUI.skin.verticalScrollbar, 16f);
+            return DrawCombinationViewport(scroll, viewport, contentHeight, scrollbarGutter, drawContents);
+        }
+
+        public static Vector2 DrawCombinationViewport(Vector2 scroll, Rect viewport, float contentHeight,
+            float scrollbarGutter, Action<Rect, Vector2> drawContents)
+        {
+            float contentWidth = CombinationViewportContentWidth(viewport.width, scrollbarGutter);
             scroll = GUI.BeginScrollView(viewport, scroll,
-                new Rect(0f, 0f, Mathf.Max(0f, viewport.width - 16f), Mathf.Max(viewport.height, contentHeight)));
+                new Rect(0f, 0f, contentWidth, Mathf.Max(viewport.height, contentHeight)), false, false);
             drawContents(viewport, scroll);
             GUI.EndScrollView();
             return scroll;
@@ -34,16 +48,69 @@ namespace UdonWorks.AvatarPresetUploader
             return new Vector2Int(first, last);
         }
 
-        public static int GridColumnCount(float width, float cardWidth, float spacing)
+        public static float CombinationRegularTop(bool hasPendingHeader, int pendingRows, bool showPendingEmpty,
+            float headerHeight, float rowHeight, float emptyHeight)
         {
-            return Mathf.Max(1, Mathf.FloorToInt((Mathf.Max(0f, width) + spacing) / (cardWidth + spacing)));
+            if (!hasPendingHeader) return 0f;
+            if (pendingRows > 0) return headerHeight + 4f + pendingRows * rowHeight + 10f;
+            return showPendingEmpty ? headerHeight + emptyHeight + 10f : headerHeight + 8f;
         }
 
-        public static float CombinationRegularTop(int pendingRows, bool showPendingEmpty, float rowHeight,
-            float pendingEmptyHeight, float sectionGap)
+        public static float CombinationFilterPanelWidth(float windowWidth, bool expanded)
         {
-            if (pendingRows > 0) return pendingRows * rowHeight + sectionGap;
-            return showPendingEmpty ? pendingEmptyHeight + sectionGap : 0f;
+            return expanded ? Mathf.Clamp(windowWidth * .31f, 170f, 260f) : 32f;
+        }
+
+        public static float CombinationFilterContentWidth(float panelWidth, float panelPadding, float scrollbarWidth)
+        {
+            return Mathf.Max(1f, panelWidth - panelPadding - scrollbarWidth - 2f);
+        }
+
+        public static float CombinationViewportContentWidth(float viewportWidth, float scrollbarWidth)
+        {
+            return Mathf.Max(1f, viewportWidth - scrollbarWidth);
+        }
+
+        public static float ScrollbarGutter(GUIStyle scrollbarStyle, float minimumWidth)
+        {
+            if (scrollbarStyle == null) return minimumWidth;
+            return Mathf.Max(minimumWidth, scrollbarStyle.fixedWidth + scrollbarStyle.margin.horizontal);
+        }
+
+        public static int GridColumnCount(float width, float minimumCardWidth, float maximumCardWidth, float spacing)
+        {
+            float available = Mathf.Max(0f, width);
+            int maximumColumns = Mathf.Max(1, Mathf.FloorToInt((available + spacing) / (minimumCardWidth + spacing)));
+            int compactColumns = Mathf.Max(1, Mathf.CeilToInt((available + spacing) / (maximumCardWidth + spacing)));
+            return Mathf.Min(maximumColumns, compactColumns);
+        }
+
+        public static float GridCardWidth(float width, int columns, float spacing)
+        {
+            return Mathf.Max(0f, (width - Mathf.Max(0, columns - 1) * spacing) / Mathf.Max(1, columns));
+        }
+
+        public static bool WrapCombinationHeader(float width)
+        {
+            return width < 260f;
+        }
+
+        public static bool ShowAdvancedCombinationMatching(CombinationFilterMode drawMode, bool hasMultipleAllowedGroups)
+        {
+            return drawMode == CombinationFilterMode.FilterByOptions && hasMultipleAllowedGroups;
+        }
+
+        public static string FitFilterLabel(string label, GUIStyle style, float width)
+        {
+            if (style.CalcSize(new GUIContent(label)).x <= width) return label;
+            const string suffix = "...";
+            int length = label.Length;
+            while (length > 0 && style.CalcSize(new GUIContent(label.Substring(0, length) + suffix)).x > width)
+            {
+                length--;
+                if (length > 0 && char.IsHighSurrogate(label[length - 1])) length--;
+            }
+            return label.Substring(0, length) + suffix;
         }
 
         public static void DrawPublishFrame(float footerHeight, Action drawHeader, Action drawTable, Action drawFooter)
