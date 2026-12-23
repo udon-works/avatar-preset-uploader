@@ -1175,7 +1175,7 @@ namespace UdonWorks.AvatarPresetUploader
             bool pending = c.decision == CombinationDecision.Pending;
             bool marked = pending ? c.recommendedEnabled == enabled : (c.decision == CombinationDecision.Enabled) == enabled;
             string tooltip = DecisionButtonTooltip(c.decision, c.recommendedEnabled, enabled, label);
-            var content = new GUIContent(DecisionButtonText(c.decision, c.recommendedEnabled, enabled, label), tooltip);
+            var content = new GUIContent(DecisionButtonText(c.decision, c.recommendedEnabled, enabled), tooltip);
             Color previous = GUI.backgroundColor;
             if (marked && !pending) GUI.backgroundColor = enabled ? new Color(.55f, .95f, .62f) : new Color(1f, .62f, .6f);
             bool clicked = GUI.Button(new Rect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2), content, EditorStyles.miniButton);
@@ -1190,16 +1190,12 @@ namespace UdonWorks.AvatarPresetUploader
             }
             if (clicked) Confirm(c, enabled);
         }
-        internal static string DecisionButtonMark(CombinationDecision decision, bool recommendedEnabled, bool buttonEnabled)
-        {
-            string recommendation = decision == CombinationDecision.Pending && recommendedEnabled == buttonEnabled
-                ? "\u2606" : "";
-            return recommendation + (buttonEnabled ? "\u2713 " : "\u2715 ");
-        }
         internal static string DecisionButtonText(CombinationDecision decision, bool recommendedEnabled,
-            bool buttonEnabled, string label)
+            bool buttonEnabled)
         {
-            return DecisionButtonMark(decision, recommendedEnabled, buttonEnabled) + label;
+            bool recommended = decision == CombinationDecision.Pending && recommendedEnabled == buttonEnabled;
+            string mark = buttonEnabled ? "\u2713" : "\u2715";
+            return recommended ? "\u2606 " + mark : mark;
         }
         internal static string DecisionButtonTooltip(CombinationDecision decision, bool recommendedEnabled,
             bool buttonEnabled, string label)

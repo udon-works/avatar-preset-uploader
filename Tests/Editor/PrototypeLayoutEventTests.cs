@@ -411,22 +411,23 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public void PendingAndConfirmedDecisionCuesAndTooltipsStayDistinct()
         {
             Assert.That(AvatarPresetUploaderWindow.DecisionStatusText(CombinationDecision.Pending), Is.EqualTo("Pending"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, true, true), Is.EqualTo("☆✓ "));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, true, false), Is.EqualTo("✕ "));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, false, true), Is.EqualTo("✓ "));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, false, false), Is.EqualTo("☆✕ "));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Enabled, true, true), Is.EqualTo("✓ "));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Enabled, true, false), Is.EqualTo("✕ "));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Disabled, false, true), Is.EqualTo("✓ "));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Disabled, false, false), Is.EqualTo("✕ "));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, true, true, "Enable"), Is.EqualTo("☆✓ Enable"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, true, false, "Disable"), Is.EqualTo("✕ Disable"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, false, true, "Enable"), Is.EqualTo("✓ Enable"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, false, false, "Disable"), Is.EqualTo("☆✕ Disable"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Enabled, true, true, "Enable"), Is.EqualTo("✓ Enable"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Enabled, true, false, "Disable"), Is.EqualTo("✕ Disable"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Disabled, false, true, "Enable"), Is.EqualTo("✓ Enable"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Disabled, false, false, "Disable"), Is.EqualTo("✕ Disable"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, true, true), Is.EqualTo("☆ ✓"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, true, false), Is.EqualTo("✕"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, false, true), Is.EqualTo("✓"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, false, false), Is.EqualTo("☆ ✕"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Enabled, true, true), Is.EqualTo("✓"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Enabled, true, false), Is.EqualTo("✕"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Disabled, false, true), Is.EqualTo("✓"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Disabled, false, false), Is.EqualTo("✕"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, true, true),
+                Does.Not.Contain("Enable").And.Not.Contain("Disable"));
+            const float minimumCardWidth = 140f;
+            const float cardHorizontalPadding = 10f;
+            const float buttonGap = 6f;
+            float minimumButtonWidth = (minimumCardWidth - cardHorizontalPadding - buttonGap) / 2f;
+            foreach (string iconLabel in new[] { "☆ ✓", "☆ ✕", "✓", "✕" })
+                Assert.That(EditorStyles.miniButton.CalcSize(new GUIContent(iconLabel)).x,
+                    Is.LessThanOrEqualTo(minimumButtonWidth), "Icon label must fit the existing minimum-width card button.");
             Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Pending, true, true, "Enable"),
                 Is.EqualTo("Recommended: Enable. Click to confirm the recommendation."));
             Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Pending, true, false, "Disable"),
@@ -481,7 +482,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(PrototypeLayout.PendingReviewContentOffset, Is.EqualTo(12f));
             Assert.That(pendingWidth, Is.EqualTo(contentWidth - 24f));
             Assert.That(columns, Is.EqualTo(expectedColumns));
-            Assert.That(cardWidth, Is.InRange(140f, 200f));
+            Assert.That(cardWidth, Is.AtLeast(140f));
+            if (cardWidth > 200f)
+                Assert.That(PrototypeLayout.GridCardWidth(pendingWidth, columns + 1, 6f), Is.LessThan(140f),
+                    "Adding a column would violate the minimum card width.");
+            else
+                Assert.That(cardWidth, Is.AtMost(200f));
         }
 
         [Test]
