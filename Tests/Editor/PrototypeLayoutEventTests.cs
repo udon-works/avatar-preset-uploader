@@ -14,9 +14,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal readonly HashSet<EventType> observedEvents = new HashSet<EventType>();
         internal Rect toolbarRect;
         internal Rect contentRect;
-        internal Rect pendingViewport;
-        internal Rect regularViewport;
-        internal Rect detailRect;
+        internal Rect combinationsViewport;
         internal int tab;
         internal bool hasPending;
         internal bool hasDetail;
@@ -42,8 +40,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         bool queuedFiltersExpanded;
         bool queuedPendingExpanded;
         Vector2 filterScroll;
-        Vector2 pendingScroll;
-        Vector2 regularScroll;
+        Vector2 combinationsScroll;
 
         void OnGUI()
         {
@@ -75,14 +72,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 if (tab == 1)
                 {
                     float filterWidth = filtersExpanded ? Mathf.Clamp(position.width * .29f, 165f, 260f) : 32f;
-                    PrototypeLayout.DrawCombinationBody(hasDetail,
+                    PrototypeLayout.DrawCombinationBody(
                         () => DrawFilters(filterWidth),
-                        () => DrawCards(position.width - filterWidth),
-                        () =>
-                        {
-                            GUILayout.Label("Selected detail");
-                            if (Event.current.type == EventType.Repaint) detailRect = GUILayoutUtility.GetLastRect();
-                        });
+                        DrawCards);
                     combinationEventCallbacks.Add(Event.current.type + ":pending=" + (pendingGridDraws - pendingAtEventStart) +
                         ",pendingVisible=" + (pendingGridVisibleDraws - pendingVisibleAtEventStart) +
                         ",regular=" + (regularGridDraws - regularAtEventStart));
@@ -150,33 +142,22 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             EditorGUILayout.EndVertical();
         }
 
-        void DrawCards(float width)
+        void DrawCards()
         {
-            PrototypeLayout.DrawCombinationCards(hasPending ? 4 : 2, hasPending ? 2 : 0,
-                ref pendingExpanded, ref includePending,
-                () => GUILayout.Button("Pending actions...", GUILayout.Width(130f)),
-                () => GUILayout.Button("Bulk enabled...", GUILayout.Width(120f)),
-                visible =>
-                {
-                    pendingGridDraws++;
-                    if (visible) pendingGridVisibleDraws++;
-                    DrawGrid(ref pendingScroll, width, visible, true);
-                },
-                () => { regularGridDraws++; DrawGrid(ref regularScroll, width); });
-        }
-
-        void DrawGrid(ref Vector2 scroll, float width, bool visible = true, bool pending = false)
-        {
-            Trace("DrawGrid visible=" + visible);
-            scroll = PrototypeLayout.DrawGridViewport(scroll, visible, 300f, (viewport, scrollPosition) =>
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            GUILayout.Label("matching / bulk actions");
+            if (hasPending && pendingExpanded) GUILayout.Label("Pending Review / actions");
+            includePending = EditorGUILayout.ToggleLeft("Include pending", includePending);
+            combinationsScroll = PrototypeLayout.DrawCombinationViewport(combinationsScroll, hasPending && pendingExpanded ? 620f : 310f, (viewport, scrollPosition) =>
             {
                 if (Event.current.type == EventType.Repaint)
-                {
-                    if (pending) pendingViewport = viewport; else regularViewport = viewport;
-                }
-                if (!visible) return;
-                GUI.Box(new Rect(0f, 0f, 150f, 140f), "Card");
+                    combinationsViewport = viewport;
+                pendingGridDraws++;
+                pendingGridVisibleDraws += hasPending && pendingExpanded ? 1 : 0;
+                regularGridDraws++;
+                GUI.Box(new Rect(0f, 0f, 150f, 140f), "Shared card viewport");
             });
+            EditorGUILayout.EndVertical();
         }
 
         void Trace(string point)
@@ -213,6 +194,42 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
     public sealed class PrototypeLayoutEventTests
     {
+        [TestCase(652f, 2)]
+        [TestCase(923f, 3)]
+        public void ResponsiveCombinationColumnsFitCardWidth(float paneWidth, int expectedColumns)
+        {
+            float filterWidth = Mathf.Clamp(paneWidth * .29f, 165f, 260f);
+            float gridWidth = paneWidth - filterWidth - 24f;
+            Assert.That(PrototypeLayout.GridColumnCount(gridWidth, 156f, 6f), Is.EqualTo(expectedColumns));
+        }
+
+        [Test]
+        public void SharedViewportVisibleRowsPrioritizeOnlyIntersectingCards()
+        {
+            Assert.That(PrototypeLayout.VisibleGridRows(0f, 292f, 40, 146f), Is.EqualTo(new Vector2Int(0, 2)));
+            Assert.That(PrototypeLayout.VisibleGridRows(438f, 292f, 40, 146f), Is.EqualTo(new Vector2Int(3, 5)));
+            Assert.That(PrototypeLayout.VisibleGridRows(0f, 292f, 0, 146f), Is.EqualTo(new Vector2Int(0, 0)));
+        }
+
+        [TestCase(2, false, 302f)]
+        [TestCase(1, false, 156f)]
+        [TestCase(0, false, 0f)]
+        [TestCase(0, true, 38f)]
+        public void SharedViewportAllocatesPendingRowsOnlyWhenVisible(int pendingRows, bool showPendingEmpty, float expectedRegularTop)
+        {
+            Assert.That(PrototypeLayout.CombinationRegularTop(pendingRows, showPendingEmpty, 146f, 28f, 10f),
+                Is.EqualTo(expectedRegularTop));
+        }
+
+        [Test]
+        public void DuplicatePendingCardAppearancesHaveDistinctStableNameControls()
+        {
+            string pending = AvatarPresetUploaderWindow.CombinationNameControlName("pending", "same-id");
+            string regular = AvatarPresetUploaderWindow.CombinationNameControlName("regular", "same-id");
+            Assert.That(AvatarPresetUploaderWindow.CombinationNameControlName("pending", "same-id"), Is.EqualTo(pending));
+            Assert.That(pending, Is.Not.EqualTo(regular));
+        }
+
         [UnityTest]
         public IEnumerator NativeGUILayoutContentFollowsToolbarAcrossRepaintInputAndResize()
         {
@@ -232,7 +249,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
                 window.QueueState(1, false, true, true);
                 yield return WaitForState(window, 1, false, true, true);
-                AssertVisibleViewportBelowToolbar(window, window.regularViewport, "regular combinations");
+                AssertVisibleViewportBelowToolbar(window, window.combinationsViewport, "shared combinations");
                 Assert.That(window.pendingGridDraws, Is.GreaterThan(0));
                 Assert.That(window.pendingGridVisibleDraws, Is.Zero);
                 Assert.That(window.regularGridDraws, Is.GreaterThan(0));
@@ -242,19 +259,17 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 window.position = new Rect(80f, 80f, 660f, 500f);
                 window.QueueState(1, true, true, true, true);
                 yield return WaitForState(window, 1, true, true, true, true);
-                AssertVisibleViewportBelowToolbar(window, window.regularViewport, "regular combinations");
-                AssertVisibleViewportBelowToolbar(window, window.detailRect, "selected detail");
+                AssertVisibleViewportBelowToolbar(window, window.combinationsViewport, "shared combinations");
                 Assert.That(window.pendingGridDraws, Is.GreaterThan(0));
                 Assert.That(window.pendingGridVisibleDraws, Is.GreaterThan(0));
-                AssertVisibleViewportBelowToolbar(window, window.pendingViewport, "pending combinations");
-                AssertVisibleViewportBelowToolbar(window, window.regularViewport, "regular combinations");
+                AssertVisibleViewportBelowToolbar(window, window.combinationsViewport, "shared pending and regular combinations");
                 int expandedPendingGridDraws = window.pendingGridDraws;
                 int expandedVisibleGridDraws = window.pendingGridVisibleDraws;
                 AssertCombinationEventCallbacks(window, 1);
 
                 window.QueueState(1, true, false, false, true);
                 yield return WaitForState(window, 1, true, false, false, true);
-                AssertVisibleViewportBelowToolbar(window, window.regularViewport, "regular combinations");
+                AssertVisibleViewportBelowToolbar(window, window.combinationsViewport, "shared combinations");
                 Assert.That(window.pendingGridDraws, Is.GreaterThan(expandedPendingGridDraws));
                 Assert.That(window.pendingGridVisibleDraws, Is.EqualTo(expandedVisibleGridDraws));
                 Assert.That(window.regularGridDraws, Is.GreaterThan(0));

@@ -255,6 +255,34 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
+        public void CombinationNameOverrideAndResetSupportUndoAndRedo()
+        {
+            var combination = new CombinationRecord { id = "undo-name", wasPresent = true };
+            settings.combinations.Add(combination);
+            Undo.ClearAll();
+            try
+            {
+                Undo.RecordObject(settings, "Rename combination");
+                combination.nameOverride = "Custom look";
+                Undo.FlushUndoRecordObjects();
+                Undo.PerformUndo();
+                Assert.That(combination.nameOverride, Is.Empty);
+                Undo.PerformRedo();
+                Assert.That(combination.nameOverride, Is.EqualTo("Custom look"));
+
+                Undo.RecordObject(settings, "Reset combination name");
+                AvatarPresetSettings.ResetNameToAutomatic(combination);
+                Undo.FlushUndoRecordObjects();
+                Assert.That(combination.nameOverride, Is.Empty);
+                Undo.PerformUndo();
+                Assert.That(combination.nameOverride, Is.EqualTo("Custom look"));
+                Undo.PerformRedo();
+                Assert.That(combination.nameOverride, Is.Empty);
+            }
+            finally { Undo.ClearAll(); }
+        }
+
+        [Test]
         public void ConfigureCommitsPreserveIdentityHistoryAndNeverStartPipelineWork()
         {
             CombinationEngine.Reconcile(settings);
