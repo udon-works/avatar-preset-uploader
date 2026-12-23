@@ -6,11 +6,16 @@ namespace UdonWorks.AvatarPresetUploader
 {
     public static class PrototypeLayout
     {
-        public static void DrawCombinationBody(Action drawFilters, Action drawCards)
+        public const float CombinationFilterDividerWidth = 6f;
+
+        public static void DrawCombinationBody(Action drawFilters, Action<Rect> drawDivider, Action drawCards)
         {
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             EditorGUILayout.BeginHorizontal(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             drawFilters();
+            Rect dividerRect = GUILayoutUtility.GetRect(CombinationFilterDividerWidth, CombinationFilterDividerWidth,
+                GUILayout.Width(CombinationFilterDividerWidth), GUILayout.ExpandHeight(true));
+            drawDivider(dividerRect);
             drawCards();
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.EndVertical();
@@ -112,9 +117,22 @@ namespace UdonWorks.AvatarPresetUploader
             return showPendingEmpty ? headerHeight + emptyHeight + 10f : headerHeight + 8f;
         }
 
-        public static float CombinationFilterPanelWidth(float windowWidth, bool expanded)
+        public static float CombinationFilterPanelWidth(float windowWidth, bool expanded,
+            float preferredWidthRatio = .24f)
         {
-            return expanded ? Mathf.Clamp(windowWidth * .31f, 170f, 260f) : 32f;
+            if (!expanded) return 32f;
+            float ratio = preferredWidthRatio > 0f ? preferredWidthRatio : .24f;
+            return ClampCombinationFilterPanelWidth(windowWidth, windowWidth * ratio);
+        }
+
+        public static float ClampCombinationFilterPanelWidth(float windowWidth, float preferredWidth)
+        {
+            const float minimumPaneWidth = 160f;
+            const float minimumCardViewportWidth = 180f;
+            const float horizontalChrome = 20f;
+            float maximumPaneWidth = Mathf.Max(minimumPaneWidth,
+                windowWidth - minimumCardViewportWidth - CombinationFilterDividerWidth - horizontalChrome);
+            return Mathf.Clamp(preferredWidth, minimumPaneWidth, maximumPaneWidth);
         }
 
         public static float CombinationFilterContentWidth(float panelWidth, float panelPadding, float scrollbarWidth)
@@ -158,9 +176,9 @@ namespace UdonWorks.AvatarPresetUploader
                 minimumHeight, maximumHeight);
         }
 
-        public static bool WrapCombinationHeader(float width)
+        public static bool WrapCombinationHeader(float availableWidth, float summaryWidth, float actionsWidth)
         {
-            return width < 260f;
+            return summaryWidth + actionsWidth + 16f > availableWidth;
         }
 
         public static bool ShowAdvancedCombinationMatching(CombinationFilterMode drawMode, bool hasMultipleAllowedGroups)

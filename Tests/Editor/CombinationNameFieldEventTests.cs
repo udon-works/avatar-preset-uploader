@@ -12,6 +12,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal const string ControlName = "CombinationName_pending_same-id";
         [SerializeField] internal string value = "日本語の長い名前を利用幅に合わせて折り返すテスト表示名です";
         internal Rect nameRect;
+        internal Rect otherRect;
         internal float lineHeight;
         internal string focusedName;
         internal bool nativeTextVisible;
@@ -20,9 +21,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal readonly List<int> focusedControlIds = new List<int>();
         internal readonly List<int> visibleTextRendererCounts = new List<int>();
         internal readonly List<float> nameHeights = new List<float>();
+        internal bool mouseDownFinishApplied;
+        internal string mouseDownFinishTrace;
 
         void OnGUI()
         {
+            EventType rawEventTypeAtEventStart = Event.current.rawType;
+            int buttonAtEventStart = Event.current.button;
+            Vector2 mousePositionAtEventStart = Event.current.mousePosition;
+            string focusedAtEventStart = GUI.GetNameOfFocusedControl();
+            CombinationNameField.BeginCombinationEvent();
             float width = Mathf.Max(80f, position.width - 24f);
             GUIStyle labelStyle = EditorStyles.wordWrappedLabel;
             lineHeight = Mathf.Max(18f, labelStyle.lineHeight);
@@ -38,6 +46,18 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Undo.RecordObject(this, "Edit combination name");
                 value = next;
                 Undo.FlushUndoRecordObjects();
+            }
+            otherRect = new Rect(12f, nameRect.yMax + 8f, 80f, 22f);
+            GUI.Button(otherRect, "Other");
+            bool focusOutApplied = CombinationNameField.FinishCombinationEvent(focusedAtEventStart,
+                rawEventTypeAtEventStart, buttonAtEventStart, mousePositionAtEventStart);
+            if (rawEventTypeAtEventStart == EventType.MouseDown)
+            {
+                mouseDownFinishApplied = focusOutApplied;
+                mouseDownFinishTrace = Event.current.type + " raw=" + rawEventTypeAtEventStart + " start=" + focusedAtEventStart +
+                    " current=" + GUI.GetNameOfFocusedControl() + " point=" +
+                    GUIUtility.GUIToScreenPoint(Event.current.mousePosition) + " field=" +
+                    GUIUtility.GUIToScreenRect(nameRect);
             }
             focusedName = GUI.GetNameOfFocusedControl();
             if (focusedName == ControlName)
@@ -104,6 +124,19 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Undo.PerformRedo();
                 Assert.That(window.value, Is.EqualTo(originalName + "A"));
 
+                yield return ClickField(window);
+                yield return TypeCharacter(window, 'B');
+                yield return ClickOther(window);
+                Assert.That(window.mouseDownFinishApplied, Is.True,
+                    "Clicking another control should clear the focused combination field. " + window.mouseDownFinishTrace);
+                Assert.That(window.value, Is.EqualTo(originalName + "AB"),
+                    "Moving focus to another control commits the delayed name edit.");
+                Assert.That(window.focusedName, Is.Not.EqualTo(CombinationNameFieldEventWindow.ControlName));
+                Undo.PerformUndo();
+                Assert.That(window.value, Is.EqualTo(originalName + "A"));
+                Undo.PerformRedo();
+                Assert.That(window.value, Is.EqualTo(originalName + "AB"));
+
                 window.value = "短い名前";
                 window.Repaint();
                 yield return null;
@@ -129,6 +162,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         static IEnumerator ClickField(CombinationNameFieldEventWindow window)
         {
             var point = window.nameRect.center;
+            yield return SendMouse(window, EventType.MouseDown, point);
+            yield return SendMouse(window, EventType.MouseUp, point);
+            yield return null;
+        }
+
+        static IEnumerator ClickOther(CombinationNameFieldEventWindow window)
+        {
+            var point = window.otherRect.center;
             yield return SendMouse(window, EventType.MouseDown, point);
             yield return SendMouse(window, EventType.MouseUp, point);
             yield return null;

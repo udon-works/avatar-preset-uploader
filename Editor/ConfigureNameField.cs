@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -38,12 +40,16 @@ namespace UdonWorks.AvatarPresetUploader
 
     internal static class CombinationNameField
     {
+        static readonly List<Rect> combinationFieldRects = new List<Rect>();
         static GUIStyle transparentStyle;
         static bool transparentStyleProSkin;
+
+        internal static void BeginCombinationEvent() => combinationFieldRects.Clear();
 
         internal static string Draw(Rect rect, string controlName, string value,
             out bool nativeTextVisible, out bool wrappedLabelVisible)
         {
+            combinationFieldRects.Add(GUIUtility.GUIToScreenRect(rect));
             nativeTextVisible = GUI.GetNameOfFocusedControl() == controlName;
             wrappedLabelVisible = !nativeTextVisible;
             GUIStyle style = nativeTextVisible ? EditorStyles.textField : TransparentTextFieldStyle();
@@ -52,6 +58,21 @@ namespace UdonWorks.AvatarPresetUploader
             if (wrappedLabelVisible)
                 GUI.Label(rect, new GUIContent(value, value), EditorStyles.wordWrappedLabel);
             return next;
+        }
+
+        internal static bool FinishCombinationEvent(string focusedControlAtEventStart,
+            EventType rawEventTypeAtEventStart, int buttonAtEventStart, Vector2 mousePositionAtEventStart)
+        {
+            if (string.IsNullOrEmpty(focusedControlAtEventStart) ||
+                !focusedControlAtEventStart.StartsWith("CombinationName_", StringComparison.Ordinal))
+                return false;
+
+            if (rawEventTypeAtEventStart != EventType.MouseDown || buttonAtEventStart != 0) return false;
+            Vector2 mouse = GUIUtility.GUIToScreenPoint(mousePositionAtEventStart);
+            for (int i = 0; i < combinationFieldRects.Count; i++)
+                if (combinationFieldRects[i].Contains(mouse)) return false;
+            GUI.FocusControl(null);
+            return true;
         }
 
         static GUIStyle TransparentTextFieldStyle()

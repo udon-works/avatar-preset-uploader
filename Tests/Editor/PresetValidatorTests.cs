@@ -801,7 +801,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [Test]
         public void DurableFilterAndPresentationStateSurvivesUnitySerialization()
         {
-            settings.filterMode = CombinationFilterMode.FilterByOptions; settings.search = "kept"; settings.filtersExpanded = false; settings.selectionClearedExplicitly = true;
+            settings.filterMode = CombinationFilterMode.FilterByOptions; settings.search = "kept"; settings.filtersExpanded = false; settings.filterPanePreferredWidthRatio = .37f; settings.selectionClearedExplicitly = true;
             settings.advancedFiltersExpanded = true; settings.advancedMatchingExpanded = true; settings.pendingReviewExpanded = false; settings.includePending = true;
             settings.pendingReviewHadItems = true; settings.observedPendingIds.Add("pending-id"); settings.uploadFilter = 2;
             settings.optionFilters.Add(new OptionFilterState { optionId = a.id, choice = FilterChoice.Exclude });
@@ -813,6 +813,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 EditorJsonUtility.FromJsonOverwrite(EditorJsonUtility.ToJson(settings), restored);
                 Assert.That(restored.filterMode, Is.EqualTo(settings.filterMode)); Assert.That(restored.search, Is.EqualTo("kept"));
                 Assert.That(restored.filtersExpanded, Is.False); Assert.That(restored.advancedFiltersExpanded, Is.True); Assert.That(restored.advancedMatchingExpanded, Is.True);
+                Assert.That(restored.filterPanePreferredWidthRatio, Is.EqualTo(.37f).Within(.0001f));
                 Assert.That(restored.pendingReviewExpanded, Is.False); Assert.That(restored.includePending, Is.True);
                 Assert.That(restored.selectionClearedExplicitly, Is.True);
                 Assert.That(restored.pendingReviewHadItems, Is.True); Assert.That(restored.observedPendingIds, Does.Contain("pending-id")); Assert.That(restored.uploadFilter, Is.EqualTo(2));
@@ -1254,7 +1255,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             string label;
             var first = cache.Get("visible-card", null, settings, firstCombination, out label);
             Assert.That(cache.Count, Is.EqualTo(1));
-            Assert.That(label, Is.EqualTo("No source avatar"));
+            Assert.That(label, Is.EqualTo("No preview"));
             Assert.That(cache.Get("visible-card", null, settings, firstCombination, out label), Is.SameAs(first));
             firstCombination.optionIds = new List<string> { b.id };
             cache.Get("visible-card", null, settings, firstCombination, out label);
@@ -1269,6 +1270,30 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             cache.Dispose();
             Assert.That(cache.Count, Is.Zero);
             Assert.That(resident == null, Is.True);
+        }
+
+        [Test]
+        public void ThumbnailPlaceholdersDistinguishMissingSourceFromActualRenderFailure()
+        {
+            var cache = new CombinationThumbnailCache();
+            var noRenderer = new GameObject("Preview failure fixture");
+            try
+            {
+                var combination = new CombinationRecord { id = "placeholder-state", optionIds = new List<string> { a.id } };
+                string label;
+                var noSourceTexture = cache.Get("no-source", null, settings, combination, out label);
+                Assert.That(noSourceTexture, Is.Not.Null);
+                Assert.That(label, Is.EqualTo("No preview"));
+
+                var failedTexture = cache.Get("no-renderer", noRenderer, settings, combination, out label);
+                Assert.That(failedTexture, Is.Not.Null);
+                Assert.That(label, Is.EqualTo("Preview failed"));
+            }
+            finally
+            {
+                cache.Dispose();
+                Object.DestroyImmediate(noRenderer);
+            }
         }
 
         [TestCase(false)]

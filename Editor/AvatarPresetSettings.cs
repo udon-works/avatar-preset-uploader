@@ -75,6 +75,7 @@ namespace UdonWorks.AvatarPresetUploader
         public List<GroupMatchState> groupMatches = new List<GroupMatchState>();
         public CombinationFilterMode filterMode;
         public bool filtersExpanded = true;
+        public float filterPanePreferredWidthRatio = .24f;
         public bool advancedFiltersExpanded;
         public bool advancedMatchingExpanded;
         public bool includePending;

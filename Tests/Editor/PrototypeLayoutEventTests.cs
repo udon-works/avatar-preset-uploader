@@ -16,12 +16,17 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal Rect toolbarRect;
         internal Rect contentRect;
         internal Rect combinationsViewport;
+        internal Rect dividerRect;
+        internal Rect includePendingRect;
         internal int tab;
         internal bool hasPending;
         internal bool hasDetail;
         internal bool filtersExpanded = true;
         internal bool pendingExpanded = true;
         internal bool includePending;
+        internal bool includePendingInsideViewport;
+        internal float preferredFilterWidthRatio = .24f;
+        readonly CombinationFilterDivider divider = new CombinationFilterDivider();
         internal int pendingGridDraws;
         internal int pendingGridVisibleDraws;
         internal int regularGridDraws;
@@ -72,9 +77,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             {
                 if (tab == 1)
                 {
-                    float filterWidth = PrototypeLayout.CombinationFilterPanelWidth(position.width, filtersExpanded);
+                    float filterWidth = PrototypeLayout.CombinationFilterPanelWidth(position.width, filtersExpanded,
+                        preferredFilterWidthRatio);
                     PrototypeLayout.DrawCombinationBody(
                         () => DrawFilters(filterWidth),
+                        rect =>
+                        {
+                            dividerRect = rect;
+                            divider.Draw(rect, position.width, ref preferredFilterWidthRatio, filtersExpanded);
+                        },
                         DrawCards);
                     combinationEventCallbacks.Add(Event.current.type + ":pending=" + (pendingGridDraws - pendingAtEventStart) +
                         ",pendingVisible=" + (pendingGridVisibleDraws - pendingVisibleAtEventStart) +
@@ -149,12 +160,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         {
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             GUILayout.Label("matching / bulk actions");
-            includePending = EditorGUILayout.ToggleLeft("Include pending", includePending);
             float pendingHeaderHeight = hasPending ? 26f : 0f;
             float pendingGridHeight = hasPending && pendingExpanded ? 310f : 0f;
             float regularTop = hasPending ? pendingHeaderHeight + pendingGridHeight + 10f : 0f;
+            float regularCardsTop = regularTop + 26f + 4f;
             combinationsScroll = PrototypeLayout.DrawCombinationViewport(combinationsScroll,
-                regularTop + 310f, (viewport, scrollPosition) =>
+                regularCardsTop + 310f, (viewport, scrollPosition) =>
             {
                 if (Event.current.type == EventType.Repaint)
                     combinationsViewport = viewport;
@@ -163,7 +174,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 pendingGridVisibleDraws += hasPending && pendingExpanded ? 1 : 0;
                 regularGridDraws++;
                 if (pendingGridHeight > 0f) GUI.Box(new Rect(0f, pendingHeaderHeight + 4f, 150f, 140f), "Pending card");
-                GUI.Box(new Rect(0f, regularTop, 150f, 140f), "Regular card");
+                GUI.Label(new Rect(6f, regularTop, viewport.width - 22f, 26f), "All Combinations (1)");
+                includePendingRect = new Rect(Mathf.Max(6f, viewport.width - 190f), regularTop, 180f, 26f);
+                includePending = GUI.Toggle(includePendingRect, includePending, "Include pending");
+                includePendingInsideViewport = true;
+                GUI.Box(new Rect(0f, regularCardsTop, 150f, 140f), "Regular card");
             });
             EditorGUILayout.EndVertical();
         }
@@ -203,13 +218,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
     public sealed class PrototypeLayoutEventTests
     {
         [TestCase(583f, 931f, 2)]
-        [TestCase(652f, 923f, 2)]
+        [TestCase(620f, 440f, 2)]
+        [TestCase(652f, 923f, 3)]
         [TestCase(923f, 923f, 4)]
         [TestCase(1200f, 800f, 5)]
         public void ResponsiveCombinationColumnsUseRepresentativeAvailableWidthsWithinCompactBounds(float windowWidth, float windowHeight, int expectedColumns)
         {
             float filterWidth = PrototypeLayout.CombinationFilterPanelWidth(windowWidth, true);
-            float viewportWidth = windowWidth - filterWidth - 30f;
+            float viewportWidth = windowWidth - filterWidth - PrototypeLayout.CombinationFilterDividerWidth - 30f;
             const float scrollbarGutter = 19f;
             float contentWidth = PrototypeLayout.CombinationViewportContentWidth(viewportWidth, scrollbarGutter);
             int columns = PrototypeLayout.GridColumnCount(contentWidth, 140f, 200f, 6f);
@@ -222,7 +238,107 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(visibleRows.y, Is.GreaterThan(0));
         }
 
+        [Test]
+        public void PreferredFilterWidthDefaultsToTwentyFourPercentAndClampDoesNotRewritePreference()
+        {
+            Assert.That(PrototypeLayout.CombinationFilterPanelWidth(1200f, true), Is.EqualTo(288f).Within(.01f));
+            Assert.That(PrototypeLayout.CombinationFilterPanelWidth(583f, true), Is.EqualTo(160f).Within(.01f));
+            Assert.That(PrototypeLayout.CombinationFilterPanelWidth(620f, true), Is.EqualTo(160f).Within(.01f));
+            Assert.That(PrototypeLayout.CombinationFilterPanelWidth(652f, true), Is.EqualTo(160f).Within(.01f));
+            Assert.That(PrototypeLayout.CombinationFilterPanelWidth(620f, false), Is.EqualTo(32f));
+
+            float savedRatio = .72f;
+            float narrowWidth = PrototypeLayout.CombinationFilterPanelWidth(583f, true, savedRatio);
+            Assert.That(narrowWidth, Is.EqualTo(377f).Within(.01f));
+            Assert.That(savedRatio, Is.EqualTo(.72f), "A resize clamp must not replace the preferred ratio.");
+        }
+
+        [Test]
+        public void MatchingSummaryCountsFilteredDecisionsOnceAndRegularHeadingUsesItsVisibleCount()
+        {
+            var settings = ScriptableObject.CreateInstance<AvatarPresetSettings>();
+            try
+            {
+                settings.combinations.AddRange(new[]
+                {
+                    new CombinationRecord { id = "pending", wasPresent = true, decision = CombinationDecision.Pending },
+                    new CombinationRecord { id = "enabled", wasPresent = true, decision = CombinationDecision.Enabled },
+                    new CombinationRecord { id = "disabled", wasPresent = true, decision = CombinationDecision.Disabled }
+                });
+                List<CombinationRecord> filtered = CombinationFilterEngine.Filter(settings);
+                List<CombinationRecord> pending = CombinationFilterEngine.PendingReview(filtered);
+                List<CombinationRecord> regular = CombinationFilterEngine.Regular(filtered, true);
+                Assert.That(AvatarPresetUploaderWindow.CombinationResultSummary(filtered),
+                    Is.EqualTo("3 matching | 1 pending | 1 enabled | 1 disabled"));
+                Assert.That(AvatarPresetUploaderWindow.RegularHeaderLabel(regular.Count),
+                    Is.EqualTo("All Combinations (3)"));
+                Assert.That(pending.Count + regular.Count, Is.EqualTo(4),
+                    "A Pending card may appear in both sections without increasing matching decision counts.");
+                Assert.That(CombinationFilterEngine.Regular(filtered, false).Count, Is.EqualTo(2));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(settings); }
+        }
+
+        [Test]
+        public void NameResetControlAppearsForOverridesOrWhileEditingAndNeverEnablesWithoutOverride()
+        {
+            Assert.That(AvatarPresetUploaderWindow.CardNameResetVisible(false, false), Is.False);
+            Assert.That(AvatarPresetUploaderWindow.CardNameResetVisible(false, true), Is.True);
+            Assert.That(AvatarPresetUploaderWindow.CardNameResetVisible(true, false), Is.True);
+            Assert.That(AvatarPresetUploaderWindow.CardNameResetVisible(true, true), Is.True);
+        }
+
+        [Test]
+        public void OpenConfigureActionReturnsFromCombinationsToConfigure()
+        {
+            var window = ScriptableObject.CreateInstance<AvatarPresetUploaderWindow>();
+            try
+            {
+                var tab = typeof(AvatarPresetUploaderWindow).GetField("tab",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                tab.SetValue(window, 1);
+                window.OpenConfigure();
+                Assert.That(tab.GetValue(window), Is.EqualTo(0));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(window); }
+        }
+
+        [Test]
+        public void FilterDividerDragClampsAndResizePreservesPreferenceAndPreferenceReloads()
+        {
+            float preferredWidthRatio = .24f;
+            Assert.That(CombinationFilterDivider.ApplyDragDelta(620f, 288f, -1000f,
+                ref preferredWidthRatio), Is.True);
+            Assert.That(preferredWidthRatio, Is.EqualTo(160f / 620f).Within(.01f),
+                "Dragging left clamps to the minimum filter pane width.");
+
+            Assert.That(CombinationFilterDivider.ApplyDragDelta(620f, 160f, 1000f,
+                ref preferredWidthRatio), Is.True);
+            float savedRatio = 414f / 620f;
+            Assert.That(preferredWidthRatio, Is.EqualTo(savedRatio).Within(.01f),
+                "Dragging right clamps to the minimum card viewport width.");
+            Assert.That(PrototypeLayout.CombinationFilterPanelWidth(583f, true, savedRatio),
+                Is.EqualTo(377f).Within(.01f));
+            Assert.That(preferredWidthRatio, Is.EqualTo(savedRatio),
+                "Changing window size must preserve the persisted preferred ratio.");
+
+            var settings = ScriptableObject.CreateInstance<AvatarPresetSettings>();
+            var restored = ScriptableObject.CreateInstance<AvatarPresetSettings>();
+            try
+            {
+                settings.filterPanePreferredWidthRatio = savedRatio;
+                EditorJsonUtility.FromJsonOverwrite(EditorJsonUtility.ToJson(settings), restored);
+                Assert.That(restored.filterPanePreferredWidthRatio, Is.EqualTo(savedRatio));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(settings);
+                UnityEngine.Object.DestroyImmediate(restored);
+            }
+        }
+
         [TestCase(583f)]
+        [TestCase(620f)]
         [TestCase(652f)]
         [TestCase(923f)]
         public void NarrowFilterContentFitsInsidePanelAndScrollbarReservation(float windowWidth)
@@ -246,8 +362,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [Test]
         public void HeaderWrapsAtNarrowPaneAndAdvancedMatchingExistsOnlyForOptionsMode()
         {
-            Assert.That(PrototypeLayout.WrapCombinationHeader(240f), Is.True);
-            Assert.That(PrototypeLayout.WrapCombinationHeader(300f), Is.False);
+            Assert.That(PrototypeLayout.WrapCombinationHeader(340f, 240f, 104f), Is.True);
+            Assert.That(PrototypeLayout.WrapCombinationHeader(420f, 240f, 104f), Is.False);
             Assert.That(PrototypeLayout.ShowAdvancedCombinationMatching(CombinationFilterMode.SearchByName, true), Is.False);
             Assert.That(PrototypeLayout.ShowAdvancedCombinationMatching(CombinationFilterMode.FilterByOptions, true), Is.True);
             Assert.That(PrototypeLayout.ShowAdvancedCombinationMatching(CombinationFilterMode.FilterByOptions, false), Is.False);
@@ -338,7 +454,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public void CardNamesUseOneLineMinimumAndWrapAtNarrowAndWideWidths(
             float cardWidth, string name, float expectedMinimumHeight)
         {
-            float nameWidth = cardWidth - 54f;
+            float nameWidth = cardWidth - 58f;
             float measured = PrototypeLayout.CombinationNameHeight(name, nameWidth, 18f,
                 (text, width) =>
                 {
@@ -352,16 +468,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [Test]
         public void MissingAvatarStatusIsListLevelAndPreviewFailuresRemainCardSpecific()
         {
-            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel(false, "No source avatar"), Is.Empty);
-            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusHeight(false), Is.Zero);
-            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusHeight(true), Is.EqualTo(13f));
-            Assert.That(AvatarPresetUploaderWindow.CardNameTop(100f, false), Is.EqualTo(101f));
-            Assert.That(AvatarPresetUploaderWindow.CardNameTop(100f, true), Is.EqualTo(114f));
+            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel("No source avatar"), Is.EqualTo("No preview"));
+            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel("Preview unavailable"), Is.EqualTo("Preview failed"));
+            Assert.That(AvatarPresetUploaderWindow.CardNameTop(100f), Is.EqualTo(103f));
             Assert.That(AvatarPresetUploaderWindow.NoSourceAvatarHelpMessage,
                 Is.EqualTo("Set a source avatar in Configure to generate previews."));
-            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel(true, "Preview unavailable"),
-                Is.EqualTo("Preview unavailable"));
-            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel(true, "Rendered preview · DEMO"),
+            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel("Preview failed"),
+                Is.EqualTo("Preview failed"));
+            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel("Rendered preview · DEMO"),
                 Is.EqualTo("Rendered preview · DEMO"));
         }
 
@@ -420,6 +534,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 AssertVisibleViewportBelowToolbar(window, window.combinationsViewport, "shared combinations");
                 Assert.That(window.pendingGridDraws, Is.GreaterThan(0));
                 Assert.That(window.pendingGridVisibleDraws, Is.GreaterThan(0));
+                Assert.That(window.includePendingInsideViewport, Is.True,
+                    "Include pending belongs beside All Combinations inside the shared scroll viewport.");
                 AssertVisibleViewportBelowToolbar(window, window.combinationsViewport, "shared pending and regular combinations");
                 int expandedPendingGridDraws = window.pendingGridDraws;
                 int expandedVisibleGridDraws = window.pendingGridVisibleDraws;

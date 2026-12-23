@@ -24,8 +24,8 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 recent.Remove(key); recent.AddFirst(key); label = entry.label; return entry.texture;
             }
-            Texture2D texture = source == null ? Placeholder("No source avatar") : Render(source, settings, combination);
-            label = texture == null ? "Preview unavailable" : source == null ? "No source avatar" : "Rendered preview · DEMO";
+            Texture2D texture = source == null ? Placeholder("No preview") : Render(source, settings, combination);
+            label = texture == null ? "Preview failed" : source == null ? "No preview" : "Rendered preview · DEMO";
             if (texture == null) texture = Placeholder(label);
             entry = new Entry { texture = texture, label = label };
             cache.Add(key, entry); recent.AddFirst(key);
@@ -151,7 +151,7 @@ namespace UdonWorks.AvatarPresetUploader
         private static Texture2D Placeholder(string label)
         {
             var texture = new Texture2D(ThumbnailWidth, ThumbnailHeight, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, name = label };
-            var color = label == "No source avatar" ? new Color(.2f, .23f, .28f) : new Color(.34f, .18f, .16f);
+            var color = label == "No preview" ? new Color(.2f, .23f, .28f) : new Color(.34f, .18f, .16f);
             var pixels = Enumerable.Repeat(color, 296 * 136).ToArray(); texture.SetPixels(pixels); texture.Apply(); return texture;
         }
 
