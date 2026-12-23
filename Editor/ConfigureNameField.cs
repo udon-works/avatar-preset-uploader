@@ -35,4 +35,46 @@ namespace UdonWorks.AvatarPresetUploader
             }
         }
     }
+
+    internal static class CombinationNameField
+    {
+        static GUIStyle transparentStyle;
+        static bool transparentStyleProSkin;
+
+        internal static string Draw(Rect rect, string controlName, string value,
+            out bool nativeTextVisible, out bool wrappedLabelVisible)
+        {
+            nativeTextVisible = GUI.GetNameOfFocusedControl() == controlName;
+            wrappedLabelVisible = !nativeTextVisible;
+            GUIStyle style = nativeTextVisible ? EditorStyles.textField : TransparentTextFieldStyle();
+            GUI.SetNextControlName(controlName);
+            string next = EditorGUI.DelayedTextField(rect, value, style);
+            if (wrappedLabelVisible)
+                GUI.Label(rect, new GUIContent(value, value), EditorStyles.wordWrappedLabel);
+            return next;
+        }
+
+        static GUIStyle TransparentTextFieldStyle()
+        {
+            if (transparentStyle == null || transparentStyleProSkin != EditorGUIUtility.isProSkin)
+            {
+                transparentStyle = new GUIStyle(EditorStyles.textField);
+                SetTransparentText(transparentStyle.normal);
+                SetTransparentText(transparentStyle.hover);
+                SetTransparentText(transparentStyle.active);
+                SetTransparentText(transparentStyle.focused);
+                SetTransparentText(transparentStyle.onNormal);
+                SetTransparentText(transparentStyle.onHover);
+                SetTransparentText(transparentStyle.onActive);
+                SetTransparentText(transparentStyle.onFocused);
+                transparentStyleProSkin = EditorGUIUtility.isProSkin;
+            }
+            return transparentStyle;
+        }
+
+        static void SetTransparentText(GUIStyleState state)
+        {
+            if (state != null) state.textColor = Color.clear;
+        }
+    }
 }

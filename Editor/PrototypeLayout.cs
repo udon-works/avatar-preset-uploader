@@ -93,7 +93,7 @@ namespace UdonWorks.AvatarPresetUploader
         public static float CombinationNameHeight(string name, float width, float lineHeight,
             Func<string, float, float> measureWrappedHeight)
         {
-            return Mathf.Max(lineHeight * 2f, measureWrappedHeight(name ?? string.Empty, Mathf.Max(1f, width)));
+            return Mathf.Max(lineHeight, measureWrappedHeight(name ?? string.Empty, Mathf.Max(1f, width)));
         }
 
         public static float CombinationRegularTop(bool hasPendingHeader, int pendingRows, bool showPendingEmpty,

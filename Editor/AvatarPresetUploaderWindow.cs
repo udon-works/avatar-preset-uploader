@@ -788,6 +788,7 @@ namespace UdonWorks.AvatarPresetUploader
         const float CombinationCardGap = 6f;
         const float PendingHeaderHeight = 26f;
         const float PendingEmptyHeight = 28f;
+        internal const string NoSourceAvatarHelpMessage = "Set a source avatar in Configure to generate previews.";
 
         void DrawCards(float filterWidth)
         {
@@ -813,7 +814,7 @@ namespace UdonWorks.AvatarPresetUploader
                 EditorGUILayout.EndHorizontal();
             }
             if (!settings.AvatarRoot)
-                GUILayout.Label("No source avatar", EditorStyles.miniLabel, GUILayout.ExpandWidth(true));
+                EditorGUILayout.HelpBox(NoSourceAvatarHelpMessage, MessageType.Warning);
             settings.includePending = EditorGUILayout.ToggleLeft("Include pending in regular list", settings.includePending);
 
             Rect viewport = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
@@ -907,12 +908,16 @@ namespace UdonWorks.AvatarPresetUploader
                 (text, width) => style.CalcHeight(new GUIContent(text), width));
         }
 
+        internal static float CardThumbnailStatusHeight(bool hasSourceAvatar) => hasSourceAvatar ? 13f : 0f;
+        internal static float CardNameTop(float thumbnailBottom, bool hasSourceAvatar) =>
+            thumbnailBottom + 1f + CardThumbnailStatusHeight(hasSourceAvatar);
+
         float CombinationCardHeight(CombinationRecord combination, float cardWidth)
         {
             float innerWidth = Mathf.Max(1f, cardWidth - 10f);
             float thumbnailHeight = PrototypeLayout.CombinationThumbnailHeight(innerWidth,
                 (float)CombinationThumbnailCache.ThumbnailWidth / CombinationThumbnailCache.ThumbnailHeight);
-            float nameY = 4f + thumbnailHeight + 1f + 12f + 3f;
+            float nameY = CardNameTop(4f + thumbnailHeight, settings.AvatarRoot != null);
             return nameY + CombinationNameHeight(combination, cardWidth) + 5f + 14f + 5f + 22f + 4f;
         }
 
@@ -936,21 +941,20 @@ namespace UdonWorks.AvatarPresetUploader
                 thumbnailTooltip), GUIStyle.none))
             { settings.SelectCombination(c.id); if (previewOpen) UpdateOpenPreview(c); else TogglePreview(c); Save("Open card preview"); }
             float labelY = thumbnailRect.yMax + 1f;
-            GUI.Label(new Rect(innerX, labelY, innerWidth, 12f), new GUIContent(thumbnailLabel, thumbnailLabel),
-                EditorStyles.miniLabel);
+            if (!string.IsNullOrEmpty(thumbnailLabel))
+                GUI.Label(new Rect(innerX, labelY, innerWidth, 12f), new GUIContent(thumbnailLabel, thumbnailLabel),
+                    EditorStyles.miniLabel);
             string shownName = settings.DisplayName(c);
             string nameControl = CombinationNameControlName(listKey, c.id);
             combinationNameControlIds[nameControl] = c.id;
             visibleCombinationNameControls.Add(nameControl);
-            float nameY = labelY + 13f;
+            float nameY = CardNameTop(thumbnailRect.yMax, settings.AvatarRoot != null);
             const float iconSize = 20f;
             float nameWidth = Mathf.Max(1f, innerWidth - iconSize * 2f - 4f);
             float nameHeight = CombinationNameHeight(c, rect.width);
             Rect nameRect = new Rect(innerX, nameY, nameWidth, nameHeight);
-            GUI.SetNextControlName(nameControl);
-            string nextName = EditorGUI.DelayedTextField(nameRect, shownName);
-            if (GUI.GetNameOfFocusedControl() != nameControl)
-                GUI.Label(nameRect, new GUIContent(shownName, shownName), EditorStyles.wordWrappedLabel);
+            string nextName = CombinationNameField.Draw(nameRect, nameControl, shownName,
+                out _, out _);
             if (GUI.GetNameOfFocusedControl() == nameControl) lastFocusedCombinationName = nameControl;
             else if (lastFocusedCombinationName == nameControl) lastFocusedCombinationName = null;
             if (nextName != shownName)

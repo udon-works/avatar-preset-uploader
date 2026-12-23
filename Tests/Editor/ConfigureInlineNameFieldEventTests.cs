@@ -250,6 +250,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(settings.FindGroup(first.id).options.Select(option => option.id), Is.EqualTo(new[] { firstOption.id, secondOption.id }));
                 Undo.PerformRedo();
                 Assert.That(settings.FindGroup(first.id).options.Select(option => option.id), Is.EqualTo(new[] { secondOption.id, firstOption.id }));
+
+                yield return CombinationNameFieldEventTests.ProductionNameRendererKeepsSingleTextAndDelayedEditAcrossEvents();
             }
             finally
             {

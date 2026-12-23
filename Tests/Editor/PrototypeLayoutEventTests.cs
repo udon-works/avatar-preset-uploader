@@ -332,10 +332,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(PrototypeLayout.GridRowHeights(Array.Empty<float>(), 2, 6f), Is.Empty);
         }
 
-        [TestCase(140f, "短い名前", 36f)]
+        [TestCase(140f, "短い名前", 18f)]
         [TestCase(140f, "日本語のとても長い表示名を幅に合わせて折り返します", 54f)]
         [TestCase(200f, "ThisIsAnUnbrokenNameThatMustWrapAtAvailableWidth", 36f)]
-        public void CardNamesKeepAtLeastTwoLinesAndWrapAtNarrowAndWideWidths(
+        public void CardNamesUseOneLineMinimumAndWrapAtNarrowAndWideWidths(
             float cardWidth, string name, float expectedMinimumHeight)
         {
             float nameWidth = cardWidth - 54f;
@@ -353,6 +353,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public void MissingAvatarStatusIsListLevelAndPreviewFailuresRemainCardSpecific()
         {
             Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel(false, "No source avatar"), Is.Empty);
+            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusHeight(false), Is.Zero);
+            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusHeight(true), Is.EqualTo(13f));
+            Assert.That(AvatarPresetUploaderWindow.CardNameTop(100f, false), Is.EqualTo(101f));
+            Assert.That(AvatarPresetUploaderWindow.CardNameTop(100f, true), Is.EqualTo(114f));
+            Assert.That(AvatarPresetUploaderWindow.NoSourceAvatarHelpMessage,
+                Is.EqualTo("Set a source avatar in Configure to generate previews."));
             Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel(true, "Preview unavailable"),
                 Is.EqualTo("Preview unavailable"));
             Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel(true, "Rendered preview · DEMO"),
