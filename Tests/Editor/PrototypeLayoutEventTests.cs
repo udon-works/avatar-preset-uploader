@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
@@ -314,6 +315,48 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(PrototypeLayout.VisibleGridRows(522f, 348f, 40, 174f), Is.EqualTo(new Vector2Int(3, 5)));
             Assert.That(PrototypeLayout.VisibleGridRows(-200f, 100f, 40, 174f), Is.EqualTo(new Vector2Int(0, 0)));
             Assert.That(PrototypeLayout.VisibleGridRows(0f, 292f, 0, 174f), Is.EqualTo(new Vector2Int(0, 0)));
+        }
+
+        [Test]
+        public void VariableGridRowsUseTallestCardAndKeepVisibilityOffsetsConsistent()
+        {
+            float[] rowHeights = PrototypeLayout.GridRowHeights(new[] { 40f, 70f, 35f, 55f, 120f }, 2, 6f);
+            Assert.That(rowHeights, Is.EqualTo(new[] { 76f, 61f, 126f }));
+            Assert.That(PrototypeLayout.GridRowTop(rowHeights, 2), Is.EqualTo(137f));
+            Assert.That(PrototypeLayout.GridRowsHeight(rowHeights), Is.EqualTo(263f));
+            Assert.That(PrototypeLayout.VisibleGridRows(0f, 76f, rowHeights), Is.EqualTo(new Vector2Int(0, 1)));
+            Assert.That(PrototypeLayout.VisibleGridRows(76f, 61f, rowHeights), Is.EqualTo(new Vector2Int(1, 2)));
+            Assert.That(PrototypeLayout.VisibleGridRows(137f, 126f, rowHeights), Is.EqualTo(new Vector2Int(2, 3)));
+            Assert.That(PrototypeLayout.VisibleGridRows(-300f, 100f, rowHeights), Is.EqualTo(new Vector2Int(0, 0)));
+            Assert.That(PrototypeLayout.VisibleGridRows(400f, 100f, rowHeights), Is.EqualTo(new Vector2Int(3, 3)));
+            Assert.That(PrototypeLayout.GridRowHeights(Array.Empty<float>(), 2, 6f), Is.Empty);
+        }
+
+        [TestCase(140f, "短い名前", 36f)]
+        [TestCase(140f, "日本語のとても長い表示名を幅に合わせて折り返します", 54f)]
+        [TestCase(200f, "ThisIsAnUnbrokenNameThatMustWrapAtAvailableWidth", 36f)]
+        public void CardNamesKeepAtLeastTwoLinesAndWrapAtNarrowAndWideWidths(
+            float cardWidth, string name, float expectedMinimumHeight)
+        {
+            float nameWidth = cardWidth - 54f;
+            float measured = PrototypeLayout.CombinationNameHeight(name, nameWidth, 18f,
+                (text, width) =>
+                {
+                    float glyphWidth = text.Any(character => character > 127) ? 10f : 7f;
+                    return Mathf.Ceil(text.Length * glyphWidth / width) * 18f;
+                });
+            Assert.That(measured, Is.GreaterThanOrEqualTo(expectedMinimumHeight));
+            Assert.That(measured % 18f, Is.EqualTo(0f).Within(.01f));
+        }
+
+        [Test]
+        public void MissingAvatarStatusIsListLevelAndPreviewFailuresRemainCardSpecific()
+        {
+            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel(false, "No source avatar"), Is.Empty);
+            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel(true, "Preview unavailable"),
+                Is.EqualTo("Preview unavailable"));
+            Assert.That(AvatarPresetUploaderWindow.CardThumbnailStatusLabel(true, "Rendered preview · DEMO"),
+                Is.EqualTo("Rendered preview · DEMO"));
         }
 
         [TestCase(false, 0, false, 0f)]

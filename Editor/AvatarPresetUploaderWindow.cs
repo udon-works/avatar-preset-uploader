@@ -785,9 +785,7 @@ namespace UdonWorks.AvatarPresetUploader
         }
         const float CombinationCardMinimumWidth = 140f;
         const float CombinationCardMaximumWidth = 200f;
-        const float CombinationCardHeight = 168f;
         const float CombinationCardGap = 6f;
-        const float CombinationRowHeight = 174f;
         const float PendingHeaderHeight = 26f;
         const float PendingEmptyHeight = 28f;
 
@@ -805,15 +803,17 @@ namespace UdonWorks.AvatarPresetUploader
             if (PrototypeLayout.WrapCombinationHeader(estimatedPaneWidth))
             {
                 GUILayout.Label(filtered.Count + " matching", EditorStyles.boldLabel, GUILayout.ExpandWidth(true));
-                if (GUILayout.Button("Bulk actions...", EditorStyles.miniButton, GUILayout.ExpandWidth(true))) EnabledMenu();
+                if (GUILayout.Button("Bulk actions", EditorStyles.miniButton, GUILayout.ExpandWidth(true))) EnabledMenu();
             }
             else
             {
                 EditorGUILayout.BeginHorizontal();
                 GUILayout.Label(filtered.Count + " matching", EditorStyles.boldLabel, GUILayout.MinWidth(72f), GUILayout.ExpandWidth(true));
-                if (GUILayout.Button("Bulk actions...", EditorStyles.miniButton, GUILayout.Width(104f))) EnabledMenu();
+                if (GUILayout.Button("Bulk actions", EditorStyles.miniButton, GUILayout.Width(104f))) EnabledMenu();
                 EditorGUILayout.EndHorizontal();
             }
+            if (!settings.AvatarRoot)
+                GUILayout.Label("No source avatar", EditorStyles.miniLabel, GUILayout.ExpandWidth(true));
             settings.includePending = EditorGUILayout.ToggleLeft("Include pending in regular list", settings.includePending);
 
             Rect viewport = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
@@ -824,13 +824,15 @@ namespace UdonWorks.AvatarPresetUploader
             float cardWidth = PrototypeLayout.GridCardWidth(contentWidth, columns, CombinationCardGap);
             bool showPendingHeader = allPendingCount > 0;
             bool showPendingEmpty = showPendingHeader && pendingExpandedAtEventStart && pending.Count == 0;
-            int pendingRows = pending.Count > 0 && pendingExpandedAtEventStart
-                ? (pending.Count + columns - 1) / columns : 0;
+            float[] pendingRowHeights = pendingExpandedAtEventStart
+                ? BuildCardRowHeights(pending, columns, cardWidth) : Array.Empty<float>();
+            float[] regularRowHeights = BuildCardRowHeights(regular, columns, cardWidth);
             float pendingCardsTop = showPendingHeader ? PendingHeaderHeight + 4f : 0f;
-            float regularTop = PrototypeLayout.CombinationRegularTop(showPendingHeader, pendingRows,
-                showPendingEmpty, PendingHeaderHeight, CombinationRowHeight, PendingEmptyHeight);
-            int regularRows = (regular.Count + columns - 1) / columns;
-            float regularHeight = regularRows > 0 ? regularRows * CombinationRowHeight : 34f;
+            float pendingCardsHeight = PrototypeLayout.GridRowsHeight(pendingRowHeights);
+            float regularTop = PrototypeLayout.CombinationRegularTop(showPendingHeader, pendingCardsHeight,
+                showPendingEmpty, PendingHeaderHeight, PendingEmptyHeight);
+            float regularHeight = regularRowHeights.Length > 0
+                ? PrototypeLayout.GridRowsHeight(regularRowHeights) : 34f;
             float contentHeight = regularTop + regularHeight;
             combinationsScroll = PrototypeLayout.DrawCombinationViewport(combinationsScroll, viewport, contentHeight,
                 scrollbarGutter,
@@ -848,22 +850,22 @@ namespace UdonWorks.AvatarPresetUploader
                         using (new EditorGUI.DisabledScope(pending.Count == 0))
                             if (GUI.Button(actionRect, "Pending actions", EditorStyles.miniButton)) PendingMenu(filtered, pending);
                     }
-                    if (pendingRows > 0)
+                    if (pendingRowHeights.Length > 0)
                         DrawCardRows(pending, "No pending combinations match these filters.", drawnViewport,
-                            scrollPosition, columns, cardWidth, pendingCardsTop, "pending");
+                            scrollPosition, columns, cardWidth, pendingCardsTop, "pending", pendingRowHeights);
                     else if (showPendingEmpty)
                         GUI.Label(new Rect(6f, PendingHeaderHeight + 4f,
                             Mathf.Max(100f, contentWidth - 24f), PendingEmptyHeight),
                             "No pending combinations match these filters.", EditorStyles.miniLabel);
                     DrawCardRows(regular, emptyMessage, drawnViewport, scrollPosition, columns,
-                        cardWidth, regularTop, "regular");
+                        cardWidth, regularTop, "regular", regularRowHeights);
                 });
             DrawHiddenCombinationNameField();
             EditorGUILayout.EndVertical();
         }
 
         void DrawCardRows(List<CombinationRecord> cards, string emptyMessage, Rect viewport,
-            Vector2 scrollPosition, int columns, float cardWidth, float top, string listKey)
+            Vector2 scrollPosition, int columns, float cardWidth, float top, string listKey, float[] rowHeights)
         {
             float contentWidth = PrototypeLayout.CombinationViewportContentWidth(viewport.width,
                 PrototypeLayout.ScrollbarGutter(GUI.skin.verticalScrollbar, 16f));
@@ -873,30 +875,65 @@ namespace UdonWorks.AvatarPresetUploader
                     EditorStyles.miniLabel);
                 return;
             }
-            int rowCount = (cards.Count + columns - 1) / columns;
-            var rows = PrototypeLayout.VisibleGridRows(scrollPosition.y - top, viewport.height,
-                rowCount, CombinationRowHeight);
+            var rows = PrototypeLayout.VisibleGridRows(scrollPosition.y - top, viewport.height, rowHeights);
             for (int row = rows.x; row < rows.y; row++)
+            {
+                float rowTop = top + PrototypeLayout.GridRowTop(rowHeights, row);
+                float rowCardHeight = Mathf.Max(1f, rowHeights[row] - CombinationCardGap);
                 for (int column = 0; column < columns && row * columns + column < cards.Count; column++)
+                {
                     DrawCard(cards[row * columns + column],
-                        new Rect(column * (cardWidth + CombinationCardGap), top + row * CombinationRowHeight,
-                            cardWidth, CombinationCardHeight), listKey);
+                        new Rect(column * (cardWidth + CombinationCardGap), rowTop,
+                            cardWidth, rowCardHeight), listKey);
+                }
+            }
+        }
+
+        float[] BuildCardRowHeights(List<CombinationRecord> cards, int columns, float cardWidth)
+        {
+            var itemHeights = new float[cards.Count];
+            for (int i = 0; i < cards.Count; i++) itemHeights[i] = CombinationCardHeight(cards[i], cardWidth);
+            return PrototypeLayout.GridRowHeights(itemHeights, columns, CombinationCardGap);
+        }
+
+        float CombinationNameHeight(CombinationRecord combination, float cardWidth)
+        {
+            float innerWidth = Mathf.Max(1f, cardWidth - 10f);
+            float nameWidth = Mathf.Max(1f, innerWidth - 44f);
+            GUIStyle style = EditorStyles.wordWrappedLabel;
+            float lineHeight = Mathf.Max(18f, style.lineHeight);
+            string name = settings.DisplayName(combination);
+            return PrototypeLayout.CombinationNameHeight(name, nameWidth, lineHeight,
+                (text, width) => style.CalcHeight(new GUIContent(text), width));
+        }
+
+        float CombinationCardHeight(CombinationRecord combination, float cardWidth)
+        {
+            float innerWidth = Mathf.Max(1f, cardWidth - 10f);
+            float thumbnailHeight = PrototypeLayout.CombinationThumbnailHeight(innerWidth,
+                (float)CombinationThumbnailCache.ThumbnailWidth / CombinationThumbnailCache.ThumbnailHeight);
+            float nameY = 4f + thumbnailHeight + 1f + 12f + 3f;
+            return nameY + CombinationNameHeight(combination, cardWidth) + 5f + 14f + 5f + 22f + 4f;
         }
 
         void DrawCard(CombinationRecord c, Rect rect, string listKey)
         {
             GUI.BeginGroup(rect);
             bool pending = c.decision == CombinationDecision.Pending;
-            GUI.Box(new Rect(0f, 0f, rect.width, CombinationCardHeight), GUIContent.none, EditorStyles.helpBox);
+            GUI.Box(new Rect(0f, 0f, rect.width, rect.height), GUIContent.none, EditorStyles.helpBox);
             float innerX = 5f;
             float innerWidth = Mathf.Max(1f, rect.width - 10f);
             float thumbnailHeight = PrototypeLayout.CombinationThumbnailHeight(innerWidth,
                 (float)CombinationThumbnailCache.ThumbnailWidth / CombinationThumbnailCache.ThumbnailHeight);
             string thumbnailLabel;
             var thumbnail = thumbnails.Get(c.id, settings.AvatarRoot, settings, c, out thumbnailLabel);
+            thumbnailLabel = CardThumbnailStatusLabel(settings.AvatarRoot != null, thumbnailLabel);
             Rect thumbnailRect = new Rect(innerX, 4f, innerWidth, thumbnailHeight);
+            string thumbnailTooltip = string.IsNullOrEmpty(thumbnailLabel)
+                ? "Click to open or update the isolated Scene preview."
+                : thumbnailLabel + ". Click to open or update the isolated Scene preview.";
             if (GUI.Button(thumbnailRect, new GUIContent(thumbnail,
-                thumbnailLabel + ". Click to open or update the isolated Scene preview."), GUIStyle.none))
+                thumbnailTooltip), GUIStyle.none))
             { settings.SelectCombination(c.id); if (previewOpen) UpdateOpenPreview(c); else TogglePreview(c); Save("Open card preview"); }
             float labelY = thumbnailRect.yMax + 1f;
             GUI.Label(new Rect(innerX, labelY, innerWidth, 12f), new GUIContent(thumbnailLabel, thumbnailLabel),
@@ -908,10 +945,12 @@ namespace UdonWorks.AvatarPresetUploader
             float nameY = labelY + 13f;
             const float iconSize = 20f;
             float nameWidth = Mathf.Max(1f, innerWidth - iconSize * 2f - 4f);
-            Rect nameRect = new Rect(innerX, nameY, nameWidth, 20f);
+            float nameHeight = CombinationNameHeight(c, rect.width);
+            Rect nameRect = new Rect(innerX, nameY, nameWidth, nameHeight);
             GUI.SetNextControlName(nameControl);
             string nextName = EditorGUI.DelayedTextField(nameRect, shownName);
-            GUI.Label(nameRect, new GUIContent(GUIContent.none.text, shownName), GUIStyle.none);
+            if (GUI.GetNameOfFocusedControl() != nameControl)
+                GUI.Label(nameRect, new GUIContent(shownName, shownName), EditorStyles.wordWrappedLabel);
             if (GUI.GetNameOfFocusedControl() == nameControl) lastFocusedCombinationName = nameControl;
             else if (lastFocusedCombinationName == nameControl) lastFocusedCombinationName = null;
             if (nextName != shownName)
@@ -928,7 +967,7 @@ namespace UdonWorks.AvatarPresetUploader
             { infoPopupAnchor = GUIUtility.GUIToScreenRect(infoRect); requestedInfoPopup = c; }
             Color priorLabelColor = GUI.color;
             GUI.color = pending ? new Color(.95f, .58f, .2f) : c.decision == CombinationDecision.Enabled ? new Color(.35f, .8f, .45f) : new Color(.9f, .4f, .38f);
-            Rect statusRect = new Rect(innerX, nameY + 21f, innerWidth, 14f);
+            Rect statusRect = new Rect(innerX, nameY + nameHeight + 5f, innerWidth, 14f);
             if (pending)
             {
                 DrawPendingClock(new Rect(statusRect.x, statusRect.y + 1f, 12f, 12f), new Color(.95f, .58f, .2f));
@@ -937,12 +976,15 @@ namespace UdonWorks.AvatarPresetUploader
             }
             GUI.Label(statusRect, new GUIContent(DecisionStatusText(c.decision), DecisionTooltip(c)), EditorStyles.miniLabel);
             GUI.color = priorLabelColor;
-            float buttonY = CombinationCardHeight - 24f;
+            float buttonY = rect.height - 24f;
             float buttonWidth = Mathf.Max(1f, (innerWidth - 6f) / 2f);
             DrawDecisionButton(new Rect(innerX, buttonY, buttonWidth, 22f), "Enable", true, c);
             DrawDecisionButton(new Rect(innerX + buttonWidth + 6f, buttonY, buttonWidth, 22f), "Disable", false, c);
             GUI.EndGroup();
         }
+
+        internal static string CardThumbnailStatusLabel(bool hasSourceAvatar, string status) =>
+            hasSourceAvatar ? status ?? string.Empty : string.Empty;
 
         internal static string CombinationNameControlName(string listKey, string combinationId) =>
             "CombinationName_" + listKey + "_" + combinationId;

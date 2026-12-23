@@ -48,11 +48,67 @@ namespace UdonWorks.AvatarPresetUploader
             return new Vector2Int(first, last);
         }
 
+        public static Vector2Int VisibleGridRows(float scrollY, float viewportHeight, float[] rowHeights)
+        {
+            if (rowHeights == null || rowHeights.Length == 0) return Vector2Int.zero;
+            float top = 0f;
+            int first = 0;
+            while (first < rowHeights.Length && top + rowHeights[first] <= scrollY) top += rowHeights[first++];
+            int last = first;
+            float bottom = top;
+            float limit = scrollY + viewportHeight;
+            while (last < rowHeights.Length && bottom < limit) bottom += rowHeights[last++];
+            return new Vector2Int(first, last);
+        }
+
+        public static float GridRowTop(float[] rowHeights, int row)
+        {
+            float top = 0f;
+            for (int i = 0; i < Mathf.Min(row, rowHeights == null ? 0 : rowHeights.Length); i++) top += rowHeights[i];
+            return top;
+        }
+
+        public static float GridRowsHeight(float[] rowHeights)
+        {
+            float height = 0f;
+            if (rowHeights != null) foreach (float rowHeight in rowHeights) height += rowHeight;
+            return height;
+        }
+
+        public static float[] GridRowHeights(float[] itemHeights, int columns, float spacing)
+        {
+            if (itemHeights == null || itemHeights.Length == 0) return Array.Empty<float>();
+            columns = Mathf.Max(1, columns);
+            var rows = new float[(itemHeights.Length + columns - 1) / columns];
+            for (int row = 0; row < rows.Length; row++)
+            {
+                float tallest = 0f;
+                for (int column = 0; column < columns && row * columns + column < itemHeights.Length; column++)
+                    tallest = Mathf.Max(tallest, itemHeights[row * columns + column]);
+                rows[row] = tallest + spacing;
+            }
+            return rows;
+        }
+
+        public static float CombinationNameHeight(string name, float width, float lineHeight,
+            Func<string, float, float> measureWrappedHeight)
+        {
+            return Mathf.Max(lineHeight * 2f, measureWrappedHeight(name ?? string.Empty, Mathf.Max(1f, width)));
+        }
+
         public static float CombinationRegularTop(bool hasPendingHeader, int pendingRows, bool showPendingEmpty,
             float headerHeight, float rowHeight, float emptyHeight)
         {
             if (!hasPendingHeader) return 0f;
             if (pendingRows > 0) return headerHeight + 4f + pendingRows * rowHeight + 10f;
+            return showPendingEmpty ? headerHeight + emptyHeight + 10f : headerHeight + 8f;
+        }
+
+        public static float CombinationRegularTop(bool hasPendingHeader, float pendingRowsHeight,
+            bool showPendingEmpty, float headerHeight, float emptyHeight)
+        {
+            if (!hasPendingHeader) return 0f;
+            if (pendingRowsHeight > 0f) return headerHeight + 4f + pendingRowsHeight + 10f;
             return showPendingEmpty ? headerHeight + emptyHeight + 10f : headerHeight + 8f;
         }
 

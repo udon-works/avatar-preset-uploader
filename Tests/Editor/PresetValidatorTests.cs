@@ -255,6 +255,48 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
+        public void AutomaticEmptyCombinationUsesNoneWhileCustomAndHistoricalNoneNamesRemainExplicit()
+        {
+            var automatic = new CombinationRecord { id = "comb-empty", wasPresent = true };
+            Assert.That(settings.DisplayName(automatic), Is.EqualTo("None"));
+            Assert.That(AvatarPresetSettings.IsAutomaticEmptyCombinationName(automatic), Is.True);
+            settings.combinations.Add(automatic);
+            Assert.That(CombinationEngine.CaptureHistoricalNames(settings).ContainsKey(automatic.id), Is.False);
+            automatic.nameOverride = "None";
+            Assert.That(settings.DisplayName(automatic), Is.EqualTo("None"));
+            Assert.That(AvatarPresetSettings.IsAutomaticEmptyCombinationName(automatic), Is.False);
+            Assert.That(CombinationEngine.CaptureHistoricalNames(settings)[automatic.id], Is.EqualTo("None"));
+
+            var historical = new CombinationRecord
+            {
+                id = "historic-none", wasPresent = false, historicalName = "None",
+                optionIds = new List<string> { a.id }
+            };
+            Assert.That(settings.DisplayName(historical), Is.EqualTo("None"));
+            Assert.That(historical.id, Is.EqualTo("historic-none"));
+        }
+
+        [Test]
+        public void ReconcilePreservesExplicitNoneNameAndIdentityInHistoricalRecord()
+        {
+            settings.combinations.Add(new CombinationRecord
+            {
+                id = "historic-custom-none", optionIds = new List<string> { a.id },
+                nameOverride = "None", wasPresent = true, blueprintId = "stable-blueprint"
+            });
+            settings.groups.Clear();
+            CombinationEngine.Reconcile(settings);
+            var historic = settings.FindCombination("historic-custom-none");
+            Assert.That(historic.wasPresent, Is.False);
+            Assert.That(historic.historicalName, Is.EqualTo("None"));
+            Assert.That(historic.nameOverride, Is.EqualTo("None"));
+            Assert.That(historic.blueprintId, Is.EqualTo("stable-blueprint"));
+            Assert.That(settings.DisplayName(historic), Is.EqualTo("None"));
+            Assert.That(settings.FindCombination("comb-empty"), Is.Not.Null);
+            Assert.That(settings.DisplayName(settings.FindCombination("comb-empty")), Is.EqualTo("None"));
+        }
+
+        [Test]
         public void CombinationNameOverrideAndResetSupportUndoAndRedo()
         {
             var combination = new CombinationRecord { id = "undo-name", wasPresent = true };

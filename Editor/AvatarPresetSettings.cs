@@ -373,7 +373,8 @@ namespace UdonWorks.AvatarPresetUploader
         public PresetOption FindOption(string id) { foreach (var g in groups) foreach (var o in g.options) if (o.id == id) return o; return null; }
         public CombinationRecord FindCombination(string id) { return combinations.Find(x => x.id == id); }
         public PlatformRecord FindPlatform(string id, UploadPlatform platform) { return platforms.Find(x => x.combinationId == id && x.platform == platform); }
-        public string DisplayName(CombinationRecord c) { if (c == null) return "(missing combination)"; if (!string.IsNullOrWhiteSpace(c.nameOverride)) return c.nameOverride; if (!c.wasPresent && !string.IsNullOrWhiteSpace(c.historicalName)) return c.historicalName; var names = new List<string>(); foreach (var g in groups) foreach (var o in g.options) if (c.optionIds.Contains(o.id)) names.Add(o.name); return names.Count == 0 ? "Base combination" : string.Join(" + ", names.ToArray()); }
+        public string DisplayName(CombinationRecord c) { if (c == null) return "(missing combination)"; if (!string.IsNullOrWhiteSpace(c.nameOverride)) return c.nameOverride; if (!c.wasPresent && !string.IsNullOrWhiteSpace(c.historicalName)) return c.historicalName; var names = new List<string>(); foreach (var g in groups) foreach (var o in g.options) if (c.optionIds.Contains(o.id)) names.Add(o.name); return names.Count == 0 ? "None" : string.Join(" + ", names.ToArray()); }
+        public static bool IsAutomaticEmptyCombinationName(CombinationRecord c) => c != null && string.IsNullOrWhiteSpace(c.nameOverride) && c.optionIds != null && c.optionIds.Count == 0;
         public string FeatureComposition(CombinationRecord c)
         {
             if (c == null) return "Features: unavailable";

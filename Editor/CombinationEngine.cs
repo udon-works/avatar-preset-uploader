@@ -121,7 +121,7 @@ namespace UdonWorks.AvatarPresetUploader
                 if (record.wasPresent && !now.Contains(record.id))
                 {
                     var priorName = settings.DisplayName(record);
-                    if (!string.IsNullOrWhiteSpace(priorName) && priorName != "Base combination") record.historicalName = priorName;
+                    if (!string.IsNullOrWhiteSpace(priorName) && !AvatarPresetSettings.IsAutomaticEmptyCombinationName(record)) record.historicalName = priorName;
                     record.wasPresent = false;
                     if (record.decision != CombinationDecision.Pending)
                     {
@@ -179,7 +179,7 @@ namespace UdonWorks.AvatarPresetUploader
             foreach (var record in settings.combinations.Where(x => x.wasPresent))
             {
                 var name = settings.DisplayName(record);
-                if (!string.IsNullOrWhiteSpace(name) && name != "Base combination") names[record.id] = name;
+                if (!string.IsNullOrWhiteSpace(name) && !AvatarPresetSettings.IsAutomaticEmptyCombinationName(record)) names[record.id] = name;
             }
             return names;
         }
