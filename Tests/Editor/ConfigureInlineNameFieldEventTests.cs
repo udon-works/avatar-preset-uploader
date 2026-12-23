@@ -18,6 +18,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal readonly Dictionary<string, Rect> optionRows = new Dictionary<string, Rect>();
         internal readonly Dictionary<string, Rect> nameRects = new Dictionary<string, Rect>();
         internal readonly List<string> eventTrace = new List<string>();
+        internal readonly List<string> structuralTrace = new List<string>();
         internal readonly List<int> focusedControlIds = new List<int>();
         internal string focusedName;
         internal Rect blankRect;
@@ -39,9 +40,38 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         void OnUndoRedo()
         {
             if (!settings) return;
+            CaptureStructuralState("Undo callback before reconcile");
             CombinationEngine.Reconcile(settings);
             CombinationEngine.SyncObsoleteUploads(settings);
+            CaptureStructuralState("Undo callback after reconcile");
             RefreshViews();
+        }
+
+        string SettingsGroupOrder { get { return string.Join(",", settings.groups.Select(group => group.id).ToArray()); } }
+        void CaptureStructuralState(string point)
+        {
+            var view = groupList == null ? null : groupList.list as List<FeatureGroup>;
+            var viewOrder = view == null ? "unavailable" : string.Join(",", view.Select(group => group.id).ToArray());
+            var itemReferencesMatchById = view != null && settings.groups.All(modelGroup =>
+                view.Any(viewGroup => viewGroup.id == modelGroup.id && object.ReferenceEquals(viewGroup, modelGroup)));
+            structuralTrace.Add(point + " model=" + SettingsGroupOrder + " view=" + viewOrder +
+                " serialized=" + SerializedGroupOrder + " sameList=" + object.ReferenceEquals(view, settings.groups) +
+                " itemRefsMatchById=" + itemReferencesMatchById + " undoGroup=" + Undo.GetCurrentGroup() +
+                " undoName=" + Undo.GetCurrentGroupName());
+        }
+
+        string SerializedGroupOrder
+        {
+            get
+            {
+                var serialized = new SerializedObject(settings);
+                serialized.Update();
+                var groups = serialized.FindProperty("groups");
+                var ids = new string[groups.arraySize];
+                for (int i = 0; i < groups.arraySize; i++)
+                    ids[i] = groups.GetArrayElementAtIndex(i).FindPropertyRelative("id").stringValue;
+                return string.Join(",", ids);
+            }
         }
 
         void OnGUI()
@@ -94,7 +124,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             list.onReorderCallbackWithDetails = (reordered, oldIndex, newIndex) =>
             {
                 if (oldIndex != newIndex)
+                {
+                    CaptureStructuralState("Reorder callback before commit indices=" + oldIndex + "->" + newIndex);
                     ConfigureEditorActions.Commit(settings, "Reorder group", () => ConfigureEditorActions.Move(settings.groups, oldIndex, newIndex));
+                    CaptureStructuralState("Reorder callback after commit");
+                }
             };
             return list;
         }
@@ -246,13 +280,19 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { second.id, first.id }), "Group reordering commits from the native drag handles.\n" + TraceMessage(window));
                 int reorderUndoGroup = Undo.GetCurrentGroup();
                 string reorderUndoName = Undo.GetCurrentGroupName();
+                window.CaptureStructuralState("Before Undo.PerformUndo");
                 Undo.PerformUndo();
+                window.CaptureStructuralState("After Undo.PerformUndo returned");
                 Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { first.id, second.id }),
                     "Group reorder Undo should restore the settings model. undoGroup=" + reorderUndoGroup +
-                    " undoName=" + reorderUndoName + " view=" + window.GroupViewOrder + "\n" + TraceMessage(window));
+                    " undoName=" + reorderUndoName + " view=" + window.GroupViewOrder + "\n" +
+                    string.Join("\n", window.structuralTrace.ToArray()) + "\n" + TraceMessage(window));
+                window.CaptureStructuralState("Before Undo.PerformRedo");
                 Undo.PerformRedo();
+                window.CaptureStructuralState("After Undo.PerformRedo returned");
                 Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { second.id, first.id }),
-                    "Group reorder Redo should reapply the settings model. view=" + window.GroupViewOrder + "\n" + TraceMessage(window));
+                    "Group reorder Redo should reapply the settings model. view=" + window.GroupViewOrder + "\n" +
+                    string.Join("\n", window.structuralTrace.ToArray()) + "\n" + TraceMessage(window));
 
                 window.Repaint();
                 yield return null;
