@@ -18,7 +18,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal readonly Dictionary<string, Rect> optionRows = new Dictionary<string, Rect>();
         internal readonly Dictionary<string, Rect> nameRects = new Dictionary<string, Rect>();
         internal readonly List<string> eventTrace = new List<string>();
-        internal readonly List<string> structuralTrace = new List<string>();
         internal readonly List<int> focusedControlIds = new List<int>();
         internal string focusedName;
         internal Rect blankRect;
@@ -40,38 +39,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         void OnUndoRedo()
         {
             if (!settings) return;
-            CaptureStructuralState("Undo callback before reconcile");
             CombinationEngine.Reconcile(settings);
             CombinationEngine.SyncObsoleteUploads(settings);
-            CaptureStructuralState("Undo callback after reconcile");
             RefreshViews();
-        }
-
-        string SettingsGroupOrder { get { return string.Join(",", settings.groups.Select(group => group.id).ToArray()); } }
-        void CaptureStructuralState(string point)
-        {
-            var view = groupList == null ? null : groupList.list as List<FeatureGroup>;
-            var viewOrder = view == null ? "unavailable" : string.Join(",", view.Select(group => group.id).ToArray());
-            var itemReferencesMatchById = view != null && settings.groups.All(modelGroup =>
-                view.Any(viewGroup => viewGroup.id == modelGroup.id && object.ReferenceEquals(viewGroup, modelGroup)));
-            structuralTrace.Add(point + " model=" + SettingsGroupOrder + " view=" + viewOrder +
-                " serialized=" + SerializedGroupOrder + " sameList=" + object.ReferenceEquals(view, settings.groups) +
-                " itemRefsMatchById=" + itemReferencesMatchById + " undoGroup=" + Undo.GetCurrentGroup() +
-                " undoName=" + Undo.GetCurrentGroupName());
-        }
-
-        string SerializedGroupOrder
-        {
-            get
-            {
-                var serialized = new SerializedObject(settings);
-                serialized.Update();
-                var groups = serialized.FindProperty("groups");
-                var ids = new string[groups.arraySize];
-                for (int i = 0; i < groups.arraySize; i++)
-                    ids[i] = groups.GetArrayElementAtIndex(i).FindPropertyRelative("id").stringValue;
-                return string.Join(",", ids);
-            }
         }
 
         void OnGUI()
@@ -124,11 +94,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             list.onReorderCallbackWithDetails = (reordered, oldIndex, newIndex) =>
             {
                 if (oldIndex != newIndex)
-                {
-                    CaptureStructuralState("Reorder callback before commit indices=" + oldIndex + "->" + newIndex);
                     ConfigureEditorActions.Commit(settings, "Reorder group", () => ConfigureEditorActions.Move(settings.groups, oldIndex, newIndex));
-                    CaptureStructuralState("Reorder callback after commit");
-                }
             };
             return list;
         }
@@ -222,6 +188,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             second.options.Add(new PresetOption { name = "Other option" });
             settings.groups.Add(first);
             settings.groups.Add(second);
+            string firstId = first.id;
+            string secondId = second.id;
+            string firstOptionId = firstOption.id;
+            string secondOptionId = secondOption.id;
 
             var window = ScriptableObject.CreateInstance<ConfigureInlineNameEventWindow>();
             window.position = new Rect(200f, 160f, 620f, 500f);
@@ -234,7 +204,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 window.Repaint();
                 yield return null;
 
-                string groupControl = "ConfigureGroupName_" + first.id;
+                string groupControl = "ConfigureGroupName_" + firstId;
                 yield return ClickField(window, groupControl);
                 Assert.That(window.focusedName, Is.EqualTo(groupControl), TraceMessage(window));
                 yield return TypeCharacter(window, 'A', groupControl);
@@ -244,65 +214,60 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(window.focusedControlIds.Distinct().Count(), Is.EqualTo(1), "The named inline field keeps one control ID across repaint and input events.\n" + TraceMessage(window));
                 Assert.That(window.focusedControlIds[0], Is.GreaterThan(0), TraceMessage(window));
                 yield return Press(window, KeyCode.Return);
-                Assert.That(settings.FindGroup(first.id).name, Is.EqualTo("FirstAB"), TraceMessage(window));
+                Assert.That(settings.FindGroup(firstId).name, Is.EqualTo("FirstAB"), TraceMessage(window));
                 Undo.PerformUndo();
-                Assert.That(settings.FindGroup(first.id).name, Is.EqualTo("First"), TraceMessage(window));
+                Assert.That(settings.FindGroup(firstId).name, Is.EqualTo("First"), TraceMessage(window));
                 Undo.PerformRedo();
-                Assert.That(settings.FindGroup(first.id).name, Is.EqualTo("FirstAB"), TraceMessage(window));
+                Assert.That(settings.FindGroup(firstId).name, Is.EqualTo("FirstAB"), TraceMessage(window));
 
-                string optionControl = "ConfigureOptionName_" + firstOption.id;
+                string optionControl = "ConfigureOptionName_" + firstOptionId;
                 yield return ClickField(window, optionControl);
                 Assert.That(window.focusedName, Is.EqualTo(optionControl), TraceMessage(window));
                 yield return TypeCharacter(window, 'X', optionControl);
                 yield return TypeCharacter(window, 'Y', optionControl);
                 yield return ClickOutside(window);
-                Assert.That(settings.FindOption(firstOption.id).name, Is.EqualTo("First optionXY"), TraceMessage(window));
+                Assert.That(settings.FindOption(firstOptionId).name, Is.EqualTo("First optionXY"), TraceMessage(window));
                 Assert.That(window.focusedName, Is.Empty, "An unconsumed blank-area click commits and clears inline name focus.\n" + TraceMessage(window));
                 Undo.PerformUndo();
-                Assert.That(settings.FindOption(firstOption.id).name, Is.EqualTo("First option"), TraceMessage(window));
+                Assert.That(settings.FindOption(firstOptionId).name, Is.EqualTo("First option"), TraceMessage(window));
                 Undo.PerformRedo();
-                Assert.That(settings.FindOption(firstOption.id).name, Is.EqualTo("First optionXY"), TraceMessage(window));
+                Assert.That(settings.FindOption(firstOptionId).name, Is.EqualTo("First optionXY"), TraceMessage(window));
 
-                optionControl = "ConfigureOptionName_" + firstOption.id;
+                optionControl = "ConfigureOptionName_" + firstOptionId;
                 yield return ClickField(window, optionControl);
                 yield return TypeCharacter(window, 'Z', optionControl);
                 yield return Press(window, KeyCode.Escape);
-                Assert.That(settings.FindOption(firstOption.id).name, Is.EqualTo("First optionXY"), "Escape cancels the inline draft.\n" + TraceMessage(window));
+                Assert.That(settings.FindOption(firstOptionId).name, Is.EqualTo("First optionXY"), "Escape cancels the inline draft.\n" + TraceMessage(window));
 
-                yield return ClickField(window, "ConfigureGroupName_" + second.id);
-                yield return TypeCharacter(window, 'Q', "ConfigureGroupName_" + second.id);
-                yield return ClickField(window, "ConfigureOptionName_" + firstOption.id);
-                Assert.That(settings.FindGroup(second.id).name, Is.EqualTo("SecondQ"), "Clicking another name commits the previous field.\n" + TraceMessage(window));
-                Assert.That(window.focusedName, Is.EqualTo("ConfigureOptionName_" + firstOption.id), "The newly clicked name receives focus.\n" + TraceMessage(window));
+                yield return ClickField(window, "ConfigureGroupName_" + secondId);
+                yield return TypeCharacter(window, 'Q', "ConfigureGroupName_" + secondId);
+                yield return ClickField(window, "ConfigureOptionName_" + firstOptionId);
+                Assert.That(settings.FindGroup(secondId).name, Is.EqualTo("SecondQ"), "Clicking another name commits the previous field.\n" + TraceMessage(window));
+                Assert.That(window.focusedName, Is.EqualTo("ConfigureOptionName_" + firstOptionId), "The newly clicked name receives focus.\n" + TraceMessage(window));
                 yield return Press(window, KeyCode.Escape);
 
-                yield return DragRow(window, window.groupRows[second.id], window.groupRows[first.id]);
-                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { second.id, first.id }), "Group reordering commits from the native drag handles.\n" + TraceMessage(window));
+                yield return DragRow(window, window.groupRows[secondId], window.groupRows[firstId]);
+                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { secondId, firstId }), "Group reordering commits from the native drag handles.\n" + TraceMessage(window));
                 int reorderUndoGroup = Undo.GetCurrentGroup();
                 string reorderUndoName = Undo.GetCurrentGroupName();
-                window.CaptureStructuralState("Before Undo.PerformUndo");
                 Undo.PerformUndo();
-                window.CaptureStructuralState("After Undo.PerformUndo returned");
-                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { first.id, second.id }),
+                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { firstId, secondId }),
                     "Group reorder Undo should restore the settings model. undoGroup=" + reorderUndoGroup +
-                    " undoName=" + reorderUndoName + " view=" + window.GroupViewOrder + "\n" +
-                    string.Join("\n", window.structuralTrace.ToArray()) + "\n" + TraceMessage(window));
-                window.CaptureStructuralState("Before Undo.PerformRedo");
+                    " undoName=" + reorderUndoName + " view=" + window.GroupViewOrder + "\n" + TraceMessage(window));
                 Undo.PerformRedo();
-                window.CaptureStructuralState("After Undo.PerformRedo returned");
-                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { second.id, first.id }),
+                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { secondId, firstId }),
                     "Group reorder Redo should reapply the settings model. view=" + window.GroupViewOrder + "\n" +
-                    string.Join("\n", window.structuralTrace.ToArray()) + "\n" + TraceMessage(window));
+                    TraceMessage(window));
 
                 window.Repaint();
                 yield return null;
-                yield return DragRow(window, window.optionRows[secondOption.id], window.optionRows[firstOption.id]);
-                Assert.That(settings.FindGroup(first.id).options.Select(option => option.id),
-                    Is.EqualTo(new[] { secondOption.id, firstOption.id }), "Nested option reordering remains available while names use native text controls.\n" + TraceMessage(window));
+                yield return DragRow(window, window.optionRows[secondOptionId], window.optionRows[firstOptionId]);
+                Assert.That(settings.FindGroup(firstId).options.Select(option => option.id),
+                    Is.EqualTo(new[] { secondOptionId, firstOptionId }), "Nested option reordering remains available while names use native text controls.\n" + TraceMessage(window));
                 Undo.PerformUndo();
-                Assert.That(settings.FindGroup(first.id).options.Select(option => option.id), Is.EqualTo(new[] { firstOption.id, secondOption.id }));
+                Assert.That(settings.FindGroup(firstId).options.Select(option => option.id), Is.EqualTo(new[] { firstOptionId, secondOptionId }));
                 Undo.PerformRedo();
-                Assert.That(settings.FindGroup(first.id).options.Select(option => option.id), Is.EqualTo(new[] { secondOption.id, firstOption.id }));
+                Assert.That(settings.FindGroup(firstId).options.Select(option => option.id), Is.EqualTo(new[] { secondOptionId, firstOptionId }));
             }
             finally
             {
