@@ -7,6 +7,30 @@ namespace UdonWorks.AvatarPresetUploader
     public static class PrototypeLayout
     {
         public const float CombinationFilterDividerWidth = 6f;
+        public const float PendingReviewPadding = 6f;
+        public const float PendingReviewContentOffset = PendingReviewPadding * 2f;
+        public const float PendingReviewRegularSeparation = 16f;
+
+        public static float PendingReviewInnerWidth(float contentWidth)
+        {
+            return Mathf.Max(1f, contentWidth - PendingReviewContentOffset * 2f);
+        }
+
+        public static float PendingReviewPanelHeight(bool present, bool expanded, bool hasCards,
+            float cardsHeight, bool showEmpty, float headerHeight, float emptyHeight)
+        {
+            if (!present) return 0f;
+            float height = headerHeight + PendingReviewPadding * 2f;
+            if (!expanded) return height;
+            if (hasCards) return height + 4f + cardsHeight;
+            if (showEmpty) return height + 4f + emptyHeight;
+            return height;
+        }
+
+        public static float PendingReviewRegularTop(bool present, float panelHeight)
+        {
+            return present ? panelHeight + PendingReviewRegularSeparation : 0f;
+        }
 
         public static void DrawCombinationBody(Action drawFilters, Action<Rect> drawDivider, Action drawCards)
         {

@@ -853,13 +853,20 @@ namespace UdonWorks.AvatarPresetUploader
             float cardWidth = PrototypeLayout.GridCardWidth(contentWidth, columns, CombinationCardGap);
             bool showPendingHeader = allPendingCount > 0;
             bool showPendingEmpty = showPendingHeader && pendingExpandedAtEventStart && pending.Count == 0;
+            float pendingGridWidth = PrototypeLayout.PendingReviewInnerWidth(contentWidth);
+            int pendingColumns = PrototypeLayout.GridColumnCount(pendingGridWidth, CombinationCardMinimumWidth,
+                CombinationCardMaximumWidth, CombinationCardGap);
+            float pendingCardWidth = PrototypeLayout.GridCardWidth(pendingGridWidth, pendingColumns, CombinationCardGap);
             float[] pendingRowHeights = pendingExpandedAtEventStart
-                ? BuildCardRowHeights(pending, columns, cardWidth) : Array.Empty<float>();
+                ? BuildCardRowHeights(pending, pendingColumns, pendingCardWidth) : Array.Empty<float>();
             float[] regularRowHeights = BuildCardRowHeights(regular, columns, cardWidth);
-            float pendingCardsTop = showPendingHeader ? PendingHeaderHeight + 4f : 0f;
+            float pendingCardsTop = showPendingHeader
+                ? PrototypeLayout.PendingReviewPadding + PendingHeaderHeight + 4f : 0f;
             float pendingCardsHeight = PrototypeLayout.GridRowsHeight(pendingRowHeights);
-            float regularTop = PrototypeLayout.CombinationRegularTop(showPendingHeader, pendingCardsHeight,
+            float pendingPanelHeight = PrototypeLayout.PendingReviewPanelHeight(showPendingHeader,
+                pendingExpandedAtEventStart, pendingRowHeights.Length > 0, pendingCardsHeight,
                 showPendingEmpty, PendingHeaderHeight, PendingEmptyHeight);
+            float regularTop = PrototypeLayout.PendingReviewRegularTop(showPendingHeader, pendingPanelHeight);
             float regularHeight = regularRowHeights.Length > 0
                 ? PrototypeLayout.GridRowsHeight(regularRowHeights) : PendingEmptyHeight;
             float regularCardsTop = regularTop + RegularHeaderHeight + 4f;
@@ -870,11 +877,10 @@ namespace UdonWorks.AvatarPresetUploader
                 {
                     if (showPendingHeader)
                     {
-                        Rect headerRect = new Rect(6f, 0f, Mathf.Max(1f, contentWidth - 12f), PendingHeaderHeight);
-                        Color headerColor = EditorGUIUtility.isProSkin
-                            ? new Color(1f, 1f, 1f, .035f)
-                            : new Color(0f, 0f, 0f, .035f);
-                        EditorGUI.DrawRect(headerRect, headerColor);
+                        DrawPendingReviewPanel(contentWidth, pendingPanelHeight);
+                        Rect headerRect = new Rect(PrototypeLayout.PendingReviewContentOffset,
+                            PrototypeLayout.PendingReviewPadding,
+                            pendingGridWidth, PendingHeaderHeight);
                         Rect actionRect = new Rect(Mathf.Max(headerRect.x, headerRect.xMax - 102f), headerRect.y + 2f,
                             Mathf.Min(100f, headerRect.width), PendingHeaderHeight - 4f);
                         Rect foldoutRect = new Rect(headerRect.x, headerRect.y,
@@ -886,10 +892,12 @@ namespace UdonWorks.AvatarPresetUploader
                     }
                     if (pendingRowHeights.Length > 0)
                         DrawCardRows(pending, "No pending combinations match these filters.", drawnViewport,
-                            scrollPosition, columns, cardWidth, pendingCardsTop, "pending", pendingRowHeights);
+                            scrollPosition, pendingColumns, pendingCardWidth, pendingCardsTop, "pending", pendingRowHeights,
+                            PrototypeLayout.PendingReviewContentOffset);
                     else if (showPendingEmpty)
-                        GUI.Label(new Rect(6f, PendingHeaderHeight + 4f,
-                            Mathf.Max(100f, contentWidth - 24f), PendingEmptyHeight),
+                        GUI.Label(new Rect(PrototypeLayout.PendingReviewContentOffset,
+                            PrototypeLayout.PendingReviewPadding + PendingHeaderHeight + 4f,
+                            pendingGridWidth, PendingEmptyHeight),
                             "No pending combinations match these filters.", EditorStyles.miniLabel);
                     DrawRegularHeader(regularTop, contentWidth, regular.Count);
                     DrawCardRows(regular, emptyMessage, drawnViewport, scrollPosition, columns,
@@ -897,6 +905,19 @@ namespace UdonWorks.AvatarPresetUploader
                 });
             DrawHiddenCombinationNameField();
             EditorGUILayout.EndVertical();
+        }
+
+        static void DrawPendingReviewPanel(float contentWidth, float panelHeight)
+        {
+            var panelRect = new Rect(6f, 0f, Mathf.Max(1f, contentWidth - 12f), panelHeight);
+            bool proSkin = EditorGUIUtility.isProSkin;
+            Color fill = proSkin ? new Color(.42f, .25f, .07f, .20f) : new Color(.98f, .72f, .28f, .18f);
+            Color border = proSkin ? new Color(.95f, .62f, .20f, .78f) : new Color(.62f, .35f, .05f, .82f);
+            EditorGUI.DrawRect(panelRect, fill);
+            EditorGUI.DrawRect(new Rect(panelRect.x, panelRect.y, panelRect.width, 1f), border);
+            EditorGUI.DrawRect(new Rect(panelRect.x, panelRect.yMax - 1f, panelRect.width, 1f), border);
+            EditorGUI.DrawRect(new Rect(panelRect.x, panelRect.y, 1f, panelRect.height), border);
+            EditorGUI.DrawRect(new Rect(panelRect.xMax - 1f, panelRect.y, 1f, panelRect.height), border);
         }
 
         void DrawSourceAvatarHelpBox(float estimatedPaneWidth)
@@ -941,7 +962,8 @@ namespace UdonWorks.AvatarPresetUploader
         }
 
         void DrawCardRows(List<CombinationRecord> cards, string emptyMessage, Rect viewport,
-            Vector2 scrollPosition, int columns, float cardWidth, float top, string listKey, float[] rowHeights)
+            Vector2 scrollPosition, int columns, float cardWidth, float top, string listKey, float[] rowHeights,
+            float leftOffset = 0f)
         {
             float contentWidth = PrototypeLayout.CombinationViewportContentWidth(viewport.width,
                 PrototypeLayout.ScrollbarGutter(GUI.skin.verticalScrollbar, 16f));
@@ -959,7 +981,7 @@ namespace UdonWorks.AvatarPresetUploader
                 for (int column = 0; column < columns && row * columns + column < cards.Count; column++)
                 {
                     DrawCard(cards[row * columns + column],
-                        new Rect(column * (cardWidth + CombinationCardGap), rowTop,
+                        new Rect(leftOffset + column * (cardWidth + CombinationCardGap), rowTop,
                             cardWidth, rowCardHeight), listKey);
                 }
             }
@@ -1152,9 +1174,8 @@ namespace UdonWorks.AvatarPresetUploader
         {
             bool pending = c.decision == CombinationDecision.Pending;
             bool marked = pending ? c.recommendedEnabled == enabled : (c.decision == CombinationDecision.Enabled) == enabled;
-            string mark = DecisionButtonMark(c.decision, c.recommendedEnabled, enabled);
             string tooltip = DecisionButtonTooltip(c.decision, c.recommendedEnabled, enabled, label);
-            var content = new GUIContent(mark + label, tooltip);
+            var content = new GUIContent(DecisionButtonText(c.decision, c.recommendedEnabled, enabled, label), tooltip);
             Color previous = GUI.backgroundColor;
             if (marked && !pending) GUI.backgroundColor = enabled ? new Color(.55f, .95f, .62f) : new Color(1f, .62f, .6f);
             bool clicked = GUI.Button(new Rect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2), content, EditorStyles.miniButton);
@@ -1171,10 +1192,14 @@ namespace UdonWorks.AvatarPresetUploader
         }
         internal static string DecisionButtonMark(CombinationDecision decision, bool recommendedEnabled, bool buttonEnabled)
         {
-            if (decision == CombinationDecision.Pending)
-                return recommendedEnabled == buttonEnabled ? "\u2606 " : "";
-            if ((decision == CombinationDecision.Enabled) != buttonEnabled) return "";
-            return buttonEnabled ? "\u2713 " : "\u2715 ";
+            string recommendation = decision == CombinationDecision.Pending && recommendedEnabled == buttonEnabled
+                ? "\u2606" : "";
+            return recommendation + (buttonEnabled ? "\u2713 " : "\u2715 ");
+        }
+        internal static string DecisionButtonText(CombinationDecision decision, bool recommendedEnabled,
+            bool buttonEnabled, string label)
+        {
+            return DecisionButtonMark(decision, recommendedEnabled, buttonEnabled) + label;
         }
         internal static string DecisionButtonTooltip(CombinationDecision decision, bool recommendedEnabled,
             bool buttonEnabled, string label)

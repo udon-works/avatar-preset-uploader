@@ -411,17 +411,77 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public void PendingAndConfirmedDecisionCuesAndTooltipsStayDistinct()
         {
             Assert.That(AvatarPresetUploaderWindow.DecisionStatusText(CombinationDecision.Pending), Is.EqualTo("Pending"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, true, true), Is.EqualTo("☆ "));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, true, false), Is.Empty);
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, true, true), Is.EqualTo("☆✓ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, true, false), Is.EqualTo("✕ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, false, true), Is.EqualTo("✓ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, false, false), Is.EqualTo("☆✕ "));
             Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Enabled, true, true), Is.EqualTo("✓ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Enabled, true, false), Is.EqualTo("✕ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Disabled, false, true), Is.EqualTo("✓ "));
             Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Disabled, false, false), Is.EqualTo("✕ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, true, true, "Enable"), Is.EqualTo("☆✓ Enable"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, true, false, "Disable"), Is.EqualTo("✕ Disable"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, false, true, "Enable"), Is.EqualTo("✓ Enable"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Pending, false, false, "Disable"), Is.EqualTo("☆✕ Disable"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Enabled, true, true, "Enable"), Is.EqualTo("✓ Enable"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Enabled, true, false, "Disable"), Is.EqualTo("✕ Disable"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Disabled, false, true, "Enable"), Is.EqualTo("✓ Enable"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonText(CombinationDecision.Disabled, false, false, "Disable"), Is.EqualTo("✕ Disable"));
             Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Pending, true, true, "Enable"),
-                Does.Contain("Recommended"));
+                Is.EqualTo("Recommended: Enable. Click to confirm the recommendation."));
             Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Pending, true, false, "Disable"),
-                Does.Contain("Not recommended").And.Contain("override"));
-            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, false, false), Is.EqualTo("☆ "));
+                Is.EqualTo("Not recommended: Disable. Click to override the recommendation and confirm."));
             Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Pending, false, true, "Enable"),
-                Does.Contain("Not recommended").And.Contain("override"));
+                Is.EqualTo("Not recommended: Enable. Click to override the recommendation and confirm."));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Pending, false, false, "Disable"),
+                Is.EqualTo("Recommended: Disable. Click to confirm the recommendation."));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Enabled, false, true, "Enable"),
+                Is.EqualTo("Set the actual decision to Enable."));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Enabled, false, false, "Disable"),
+                Is.EqualTo("Set the actual decision to Disable."));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Disabled, true, true, "Enable"),
+                Is.EqualTo("Set the actual decision to Enable."));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Disabled, true, false, "Disable"),
+                Is.EqualTo("Set the actual decision to Disable."));
+        }
+
+        [Test]
+        public void PendingReviewPanelAllocatesOnlyItsVisibleContentAndSeparatesRegularList()
+        {
+            Assert.That(PrototypeLayout.PendingReviewPanelHeight(false, true, true, 174f, false, 26f, 28f), Is.Zero);
+            Assert.That(PrototypeLayout.PendingReviewRegularTop(false, 0f), Is.Zero,
+                "No pending combinations leave no panel or regular-list gap.");
+
+            float collapsedHeight = PrototypeLayout.PendingReviewPanelHeight(true, false, false, 0f, false, 26f, 28f);
+            Assert.That(collapsedHeight, Is.EqualTo(38f), "A collapsed section encloses its header and padding only.");
+            Assert.That(PrototypeLayout.PendingReviewRegularTop(true, collapsedHeight), Is.EqualTo(54f));
+
+            float expandedCardsHeight = PrototypeLayout.PendingReviewPanelHeight(true, true, true, 174f, false, 26f, 28f);
+            Assert.That(expandedCardsHeight, Is.EqualTo(216f));
+            Assert.That(PrototypeLayout.PendingReviewRegularTop(true, expandedCardsHeight), Is.EqualTo(232f));
+
+            float filteredEmptyHeight = PrototypeLayout.PendingReviewPanelHeight(true, true, false, 0f, true, 26f, 28f);
+            Assert.That(filteredEmptyHeight, Is.EqualTo(70f), "The filtered-empty message remains inside the attention panel.");
+            Assert.That(PrototypeLayout.PendingReviewRegularTop(true, filteredEmptyHeight), Is.EqualTo(86f));
+        }
+
+        [TestCase(583f, 2)]
+        [TestCase(620f, 2)]
+        [TestCase(652f, 2)]
+        [TestCase(1200f, 5)]
+        public void PendingGridUsesInsetWidthForColumnsAndCardSizing(float windowWidth, int expectedColumns)
+        {
+            float filterWidth = PrototypeLayout.CombinationFilterPanelWidth(windowWidth, true, .24f);
+            float viewportWidth = windowWidth - filterWidth - PrototypeLayout.CombinationFilterDividerWidth - 30f;
+            float contentWidth = PrototypeLayout.CombinationViewportContentWidth(viewportWidth, 16f);
+            float pendingWidth = PrototypeLayout.PendingReviewInnerWidth(contentWidth);
+            int columns = PrototypeLayout.GridColumnCount(pendingWidth, 140f, 200f, 6f);
+            float cardWidth = PrototypeLayout.GridCardWidth(pendingWidth, columns, 6f);
+
+            Assert.That(PrototypeLayout.PendingReviewContentOffset, Is.EqualTo(12f));
+            Assert.That(pendingWidth, Is.EqualTo(contentWidth - 24f));
+            Assert.That(columns, Is.EqualTo(expectedColumns));
+            Assert.That(cardWidth, Is.InRange(140f, 200f));
         }
 
         [Test]
