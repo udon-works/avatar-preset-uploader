@@ -10,6 +10,8 @@ namespace UdonWorks.AvatarPresetUploader
     {
         private sealed class Entry { internal Texture2D texture; internal string label; }
         private const int MaximumEntries = 48;
+        internal const int ThumbnailWidth = 296;
+        internal const int ThumbnailHeight = 136;
         private readonly Dictionary<string, Entry> cache = new Dictionary<string, Entry>();
         private readonly LinkedList<string> recent = new LinkedList<string>();
         internal int Count { get { return cache.Count; } }
@@ -85,11 +87,11 @@ namespace UdonWorks.AvatarPresetUploader
                 float radius = Mathf.Max(.1f, bounds.extents.magnitude);
                 camera.transform.position = bounds.center + new Vector3(0, radius * .05f, radius * 4.5f);
                 camera.transform.LookAt(bounds.center + Vector3.up * bounds.extents.y * .15f);
-                target = new RenderTexture(296, 136, 16, RenderTextureFormat.ARGB32);
+                target = new RenderTexture(ThumbnailWidth, ThumbnailHeight, 16, RenderTextureFormat.ARGB32);
                 camera.targetTexture = target; camera.Render();
                 RenderTexture.active = target;
-                result = new Texture2D(296, 136, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, name = "Rendered avatar thumbnail · DEMO" };
-                result.ReadPixels(new Rect(0, 0, 296, 136), 0, 0); result.Apply();
+                result = new Texture2D(ThumbnailWidth, ThumbnailHeight, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, name = "Rendered avatar thumbnail · DEMO" };
+                result.ReadPixels(new Rect(0, 0, ThumbnailWidth, ThumbnailHeight), 0, 0); result.Apply();
                 return result;
             }
             catch (Exception exception)
@@ -148,7 +150,7 @@ namespace UdonWorks.AvatarPresetUploader
 
         private static Texture2D Placeholder(string label)
         {
-            var texture = new Texture2D(296, 136, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, name = label };
+            var texture = new Texture2D(ThumbnailWidth, ThumbnailHeight, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, name = label };
             var color = label == "No source avatar" ? new Color(.2f, .23f, .28f) : new Color(.34f, .18f, .16f);
             var pixels = Enumerable.Repeat(color, 296 * 136).ToArray(); texture.SetPixels(pixels); texture.Apply(); return texture;
         }

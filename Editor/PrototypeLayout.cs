@@ -90,6 +90,18 @@ namespace UdonWorks.AvatarPresetUploader
             return Mathf.Max(0f, (width - Mathf.Max(0, columns - 1) * spacing) / Mathf.Max(1, columns));
         }
 
+        public static float CombinationThumbnailHeight(float innerWidth, float textureAspectRatio)
+        {
+            return Mathf.Max(0f, innerWidth) / textureAspectRatio;
+        }
+
+        public static float CombinationInfoPopupHeight(float measuredHeadingHeight, float measuredWrappedContentHeight,
+            float controlHeight, float verticalChrome, float minimumHeight, float maximumHeight)
+        {
+            return Mathf.Clamp(measuredHeadingHeight + measuredWrappedContentHeight + controlHeight + verticalChrome,
+                minimumHeight, maximumHeight);
+        }
+
         public static bool WrapCombinationHeader(float width)
         {
             return width < 260f;
@@ -102,10 +114,15 @@ namespace UdonWorks.AvatarPresetUploader
 
         public static string FitFilterLabel(string label, GUIStyle style, float width)
         {
-            if (style.CalcSize(new GUIContent(label)).x <= width) return label;
+            return FitFilterLabel(label, width, content => style.CalcSize(content).x);
+        }
+
+        public static string FitFilterLabel(string label, float width, Func<GUIContent, float> measureWidth)
+        {
+            if (measureWidth(new GUIContent(label)) <= width) return label;
             const string suffix = "...";
             int length = label.Length;
-            while (length > 0 && style.CalcSize(new GUIContent(label.Substring(0, length) + suffix)).x > width)
+            while (length > 0 && measureWidth(new GUIContent(label.Substring(0, length) + suffix)) > width)
             {
                 length--;
                 if (length > 0 && char.IsHighSurrogate(label[length - 1])) length--;

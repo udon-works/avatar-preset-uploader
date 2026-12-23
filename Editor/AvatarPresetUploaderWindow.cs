@@ -785,9 +785,9 @@ namespace UdonWorks.AvatarPresetUploader
         }
         const float CombinationCardMinimumWidth = 140f;
         const float CombinationCardMaximumWidth = 200f;
-        const float CombinationCardHeight = 150f;
+        const float CombinationCardHeight = 168f;
         const float CombinationCardGap = 6f;
-        const float CombinationRowHeight = 156f;
+        const float CombinationRowHeight = 174f;
         const float PendingHeaderHeight = 26f;
         const float PendingEmptyHeight = 28f;
 
@@ -890,7 +890,8 @@ namespace UdonWorks.AvatarPresetUploader
             GUI.Box(new Rect(0f, 0f, rect.width, CombinationCardHeight), GUIContent.none, EditorStyles.helpBox);
             float innerX = 5f;
             float innerWidth = Mathf.Max(1f, rect.width - 10f);
-            float thumbnailHeight = innerWidth / (148f / 56f);
+            float thumbnailHeight = PrototypeLayout.CombinationThumbnailHeight(innerWidth,
+                (float)CombinationThumbnailCache.ThumbnailWidth / CombinationThumbnailCache.ThumbnailHeight);
             string thumbnailLabel;
             var thumbnail = thumbnails.Get(c.id, settings.AvatarRoot, settings, c, out thumbnailLabel);
             Rect thumbnailRect = new Rect(innerX, 4f, innerWidth, thumbnailHeight);
@@ -927,7 +928,14 @@ namespace UdonWorks.AvatarPresetUploader
             { infoPopupAnchor = GUIUtility.GUIToScreenRect(infoRect); requestedInfoPopup = c; }
             Color priorLabelColor = GUI.color;
             GUI.color = pending ? new Color(.95f, .58f, .2f) : c.decision == CombinationDecision.Enabled ? new Color(.35f, .8f, .45f) : new Color(.9f, .4f, .38f);
-            GUI.Label(new Rect(innerX, nameY + 21f, innerWidth, 14f), new GUIContent(DecisionMark(c), DecisionTooltip(c)), EditorStyles.miniLabel);
+            Rect statusRect = new Rect(innerX, nameY + 21f, innerWidth, 14f);
+            if (pending)
+            {
+                DrawPendingClock(new Rect(statusRect.x, statusRect.y + 1f, 12f, 12f), new Color(.95f, .58f, .2f));
+                statusRect.x += 16f;
+                statusRect.width = Mathf.Max(1f, statusRect.width - 16f);
+            }
+            GUI.Label(statusRect, new GUIContent(DecisionStatusText(c.decision), DecisionTooltip(c)), EditorStyles.miniLabel);
             GUI.color = priorLabelColor;
             float buttonY = CombinationCardHeight - 24f;
             float buttonWidth = Mathf.Max(1f, (innerWidth - 6f) / 2f);
@@ -958,14 +966,31 @@ namespace UdonWorks.AvatarPresetUploader
             if (GUI.GetNameOfFocusedControl() != lastFocusedCombinationName) lastFocusedCombinationName = null;
         }
 
-        static string DecisionMark(CombinationRecord c) => c.decision == CombinationDecision.Pending ? "\u23F0 Pending" : c.decision == CombinationDecision.Enabled ? "\u2713 Enabled" : "\u2715 Disabled";
-        static string DecisionTooltip(CombinationRecord c) => c.decision == CombinationDecision.Pending ? "Pending; the recommendation is marked on the outlined star button." : "Actual confirmed decision.";
+        internal static string DecisionStatusText(CombinationDecision decision) => decision == CombinationDecision.Pending ? "Pending" : decision == CombinationDecision.Enabled ? "\u2713 Enabled" : "\u2715 Disabled";
+        static string DecisionTooltip(CombinationRecord c) => c.decision == CombinationDecision.Pending
+            ? "Pending; " + (c.recommendedEnabled ? "Enable is recommended." : "Disable is recommended.")
+            : "Actual confirmed decision: " + c.decision + ".";
+        static void DrawPendingClock(Rect rect, Color color)
+        {
+            float edge = 1.5f;
+            EditorGUI.DrawRect(new Rect(rect.x + 4f, rect.y, rect.width - 8f, edge), color);
+            EditorGUI.DrawRect(new Rect(rect.x + 4f, rect.yMax - edge, rect.width - 8f, edge), color);
+            EditorGUI.DrawRect(new Rect(rect.x, rect.y + 4f, edge, rect.height - 8f), color);
+            EditorGUI.DrawRect(new Rect(rect.xMax - edge, rect.y + 4f, edge, rect.height - 8f), color);
+            EditorGUI.DrawRect(new Rect(rect.x + 1.5f, rect.y + 2f, edge, 2.5f), color);
+            EditorGUI.DrawRect(new Rect(rect.xMax - 3f, rect.y + 2f, edge, 2.5f), color);
+            EditorGUI.DrawRect(new Rect(rect.x + 1.5f, rect.yMax - 4.5f, edge, 2.5f), color);
+            EditorGUI.DrawRect(new Rect(rect.xMax - 3f, rect.yMax - 4.5f, edge, 2.5f), color);
+            EditorGUI.DrawRect(new Rect(rect.center.x - .75f, rect.y + 3f, 1.5f, 4.5f), color);
+            EditorGUI.DrawRect(new Rect(rect.center.x, rect.center.y - .75f, 3.5f, 1.5f), color);
+        }
         void DrawDecisionButton(Rect rect, string label, bool enabled, CombinationRecord c)
         {
             bool pending = c.decision == CombinationDecision.Pending;
             bool marked = pending ? c.recommendedEnabled == enabled : (c.decision == CombinationDecision.Enabled) == enabled;
-            var content = new GUIContent((pending && marked ? "\u2606 " : !pending && marked ? "\u2713 " : "") + label,
-                pending ? "Click to confirm " + label + "; the star marks the current recommendation." : "Set confirmed decision to " + label + ".");
+            string mark = DecisionButtonMark(c.decision, c.recommendedEnabled, enabled);
+            string tooltip = DecisionButtonTooltip(c.decision, c.recommendedEnabled, enabled, label);
+            var content = new GUIContent(mark + label, tooltip);
             Color previous = GUI.backgroundColor;
             if (marked && !pending) GUI.backgroundColor = enabled ? new Color(.55f, .95f, .62f) : new Color(1f, .62f, .6f);
             bool clicked = GUI.Button(new Rect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2), content, EditorStyles.miniButton);
@@ -979,6 +1004,21 @@ namespace UdonWorks.AvatarPresetUploader
                 EditorGUI.DrawRect(new Rect(rect.xMax - 2, rect.y, 2, rect.height), outline);
             }
             if (clicked) Confirm(c, enabled);
+        }
+        internal static string DecisionButtonMark(CombinationDecision decision, bool recommendedEnabled, bool buttonEnabled)
+        {
+            if (decision == CombinationDecision.Pending)
+                return recommendedEnabled == buttonEnabled ? "\u2606 " : "";
+            if ((decision == CombinationDecision.Enabled) != buttonEnabled) return "";
+            return buttonEnabled ? "\u2713 " : "\u2715 ";
+        }
+        internal static string DecisionButtonTooltip(CombinationDecision decision, bool recommendedEnabled,
+            bool buttonEnabled, string label)
+        {
+            if (decision != CombinationDecision.Pending) return "Set the actual decision to " + label + ".";
+            bool recommended = recommendedEnabled == buttonEnabled;
+            return (recommended ? "Recommended: " : "Not recommended: ") + label + ". Click to " +
+                (recommended ? "confirm the recommendation." : "override the recommendation and confirm.");
         }
         void Confirm(CombinationRecord c, bool value) { c.decision = value ? CombinationDecision.Enabled : CombinationDecision.Disabled; c.lastConfirmedEnabled = value; Save("Confirm combination"); }
         void PendingMenu(List<CombinationRecord> filtered, List<CombinationRecord> pending)
@@ -1334,6 +1374,9 @@ namespace UdonWorks.AvatarPresetUploader
 
     sealed class CombinationInfoPopup : PopupWindowContent
     {
+        const float PopupWidth = 320f;
+        const float MinimumPopupHeight = 170f;
+        const float MaximumPopupHeight = 440f;
         readonly AvatarPresetSettings settings;
         readonly string combinationId;
         readonly AvatarPresetUploaderWindow owner;
@@ -1342,13 +1385,42 @@ namespace UdonWorks.AvatarPresetUploader
         internal CombinationInfoPopup(AvatarPresetSettings settings, string combinationId, AvatarPresetUploaderWindow owner)
         { this.settings = settings; this.combinationId = combinationId; this.owner = owner; }
 
-        public override Vector2 GetWindowSize() => new Vector2(310, 220);
+        public override Vector2 GetWindowSize()
+        {
+            var combination = settings ? settings.FindCombination(combinationId) : null;
+            if (combination == null) return new Vector2(PopupWidth, MinimumPopupHeight);
+
+            float textWidth = PopupWidth - 44f;
+            float headingHeight = 30f + EditorStyles.boldLabel.CalcHeight(new GUIContent("Composition"), textWidth);
+            headingHeight += 6f + EditorStyles.boldLabel.CalcHeight(new GUIContent(
+                combination.decision == CombinationDecision.Pending ? "Recommendation" : "Decision"), textWidth);
+            float wrappedContentHeight = EditorStyles.wordWrappedLabel.CalcHeight(
+                new GUIContent(settings.FeatureComposition(combination)), textWidth);
+            float controlHeight = 0f;
+            if (combination.decision == CombinationDecision.Pending)
+            {
+                string reason = combination.confirmedBefore
+                    ? "Reappeared combination; recommends its previous confirmed decision."
+                    : "New combination; recommends Enabled by default.";
+                wrappedContentHeight += EditorStyles.wordWrappedMiniLabel.CalcHeight(new GUIContent(reason), textWidth);
+                controlHeight = EditorGUIUtility.singleLineHeight;
+            }
+            else
+            {
+                wrappedContentHeight += EditorStyles.wordWrappedMiniLabel.CalcHeight(
+                    new GUIContent("Confirmed " + combination.decision + "."), textWidth);
+            }
+            return new Vector2(PopupWidth,
+                PrototypeLayout.CombinationInfoPopupHeight(headingHeight, wrappedContentHeight, controlHeight,
+                    36f, MinimumPopupHeight, MaximumPopupHeight));
+        }
 
         public override void OnGUI(Rect rect)
         {
             var combination = settings ? settings.FindCombination(combinationId) : null;
             if (combination == null) { GUILayout.Label("Combination is no longer available.", EditorStyles.wordWrappedLabel); return; }
-            scroll = EditorGUILayout.BeginScrollView(scroll);
+            scroll = EditorGUILayout.BeginScrollView(scroll, false, false,
+                GUILayout.Width(rect.width), GUILayout.Height(rect.height));
             GUILayout.Label("Composition", EditorStyles.boldLabel);
             GUILayout.Label(settings.FeatureComposition(combination), EditorStyles.wordWrappedLabel);
             GUILayout.Space(6);

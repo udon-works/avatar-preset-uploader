@@ -209,11 +209,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         {
             float filterWidth = PrototypeLayout.CombinationFilterPanelWidth(windowWidth, true);
             float viewportWidth = windowWidth - filterWidth - 30f;
-            float scrollbarGutter = PrototypeLayout.ScrollbarGutter(GUI.skin.verticalScrollbar, 16f);
+            const float scrollbarGutter = 19f;
             float contentWidth = PrototypeLayout.CombinationViewportContentWidth(viewportWidth, scrollbarGutter);
             int columns = PrototypeLayout.GridColumnCount(contentWidth, 140f, 200f, 6f);
             float cardWidth = PrototypeLayout.GridCardWidth(contentWidth, columns, 6f);
-            Vector2Int visibleRows = PrototypeLayout.VisibleGridRows(-32f, windowHeight - 280f, 20, 156f);
+            Vector2Int visibleRows = PrototypeLayout.VisibleGridRows(-32f, windowHeight - 280f, 20, 174f);
             Assert.That(columns, Is.EqualTo(expectedColumns));
             Assert.That(cardWidth, Is.InRange(140f, 200f));
             Assert.That(columns * cardWidth + (columns - 1) * 6f, Is.EqualTo(contentWidth).Within(.01f));
@@ -227,8 +227,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public void NarrowFilterContentFitsInsidePanelAndScrollbarReservation(float windowWidth)
         {
             float panelWidth = PrototypeLayout.CombinationFilterPanelWidth(windowWidth, true);
-            float padding = EditorStyles.helpBox.padding.horizontal;
-            float scrollbarGutter = PrototypeLayout.ScrollbarGutter(GUI.skin.verticalScrollbar, 16f);
+            const float padding = 16f;
+            const float scrollbarGutter = 19f;
             float contentWidth = PrototypeLayout.CombinationFilterContentWidth(panelWidth, padding, scrollbarGutter);
             Assert.That(contentWidth + scrollbarGutter, Is.LessThanOrEqualTo(panelWidth - padding - 2f));
             Assert.That(contentWidth - padding, Is.GreaterThan(0f), "Nested group controls keep a positive inner width.");
@@ -256,31 +256,76 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public void LongFilterLabelsTruncateToControlWidthAndKeepFullTooltipSource()
         {
             const string fullLabel = "A very long group name · Multiple Allowed (12 conditions)";
-            string shortLabel = PrototypeLayout.FitFilterLabel(fullLabel, EditorStyles.foldout, 72f);
+            string shortLabel = PrototypeLayout.FitFilterLabel(fullLabel, 72f,
+                content => content.text.Length * 7f);
             Assert.That(shortLabel.Length, Is.LessThan(fullLabel.Length));
             Assert.That(shortLabel, Does.EndWith("..."));
-            Assert.That(PrototypeLayout.FitFilterLabel(fullLabel, EditorStyles.foldout, 1000f), Is.EqualTo(fullLabel));
+            Assert.That(PrototypeLayout.FitFilterLabel(fullLabel, 1000f,
+                content => content.text.Length * 7f), Is.EqualTo(fullLabel));
+        }
+
+        [Test]
+        public void ThumbnailFillsCardInnerWidthAtCachedTextureAspectRatio()
+        {
+            float textureAspectRatio = (float)CombinationThumbnailCache.ThumbnailWidth /
+                CombinationThumbnailCache.ThumbnailHeight;
+            foreach (float cardWidth in new[] { 140f, 173.5f, 200f })
+            {
+                float innerWidth = cardWidth - 10f;
+                float thumbnailHeight = PrototypeLayout.CombinationThumbnailHeight(innerWidth, textureAspectRatio);
+                Assert.That(innerWidth / thumbnailHeight, Is.EqualTo(textureAspectRatio).Within(.001f));
+                Assert.That(thumbnailHeight + 53f, Is.LessThan(144f));
+            }
+        }
+
+        [TestCase(20f, 20f, 10f, 50f, 170f)]
+        [TestCase(40f, 100f, 20f, 18f, 178f)]
+        [TestCase(40f, 200f, 20f, 40f, 300f)]
+        [TestCase(40f, 800f, 20f, 40f, 440f)]
+        public void DetailsPopupHeightTracksMeasuredWrappedContentWithinScrollBounds(
+            float headingHeight, float wrappedContentHeight, float controlHeight, float verticalChrome, float expectedHeight)
+        {
+            Assert.That(PrototypeLayout.CombinationInfoPopupHeight(headingHeight, wrappedContentHeight,
+                controlHeight, verticalChrome, 170f, 440f),
+                Is.EqualTo(expectedHeight));
+        }
+
+        [Test]
+        public void PendingAndConfirmedDecisionCuesAndTooltipsStayDistinct()
+        {
+            Assert.That(AvatarPresetUploaderWindow.DecisionStatusText(CombinationDecision.Pending), Is.EqualTo("Pending"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, true, true), Is.EqualTo("☆ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, true, false), Is.Empty);
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Enabled, true, true), Is.EqualTo("✓ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Disabled, false, false), Is.EqualTo("✕ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Pending, true, true, "Enable"),
+                Does.Contain("Recommended"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Pending, true, false, "Disable"),
+                Does.Contain("Not recommended").And.Contain("override"));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonMark(CombinationDecision.Pending, false, false), Is.EqualTo("☆ "));
+            Assert.That(AvatarPresetUploaderWindow.DecisionButtonTooltip(CombinationDecision.Pending, false, true, "Enable"),
+                Does.Contain("Not recommended").And.Contain("override"));
         }
 
         [Test]
         public void SharedViewportVisibleRowsPrioritizeOnlyIntersectingCards()
         {
-            Assert.That(PrototypeLayout.VisibleGridRows(0f, 312f, 40, 156f), Is.EqualTo(new Vector2Int(0, 2)));
-            Assert.That(PrototypeLayout.VisibleGridRows(468f, 312f, 40, 156f), Is.EqualTo(new Vector2Int(3, 5)));
-            Assert.That(PrototypeLayout.VisibleGridRows(-200f, 100f, 40, 156f), Is.EqualTo(new Vector2Int(0, 0)));
-            Assert.That(PrototypeLayout.VisibleGridRows(0f, 292f, 0, 156f), Is.EqualTo(new Vector2Int(0, 0)));
+            Assert.That(PrototypeLayout.VisibleGridRows(0f, 348f, 40, 174f), Is.EqualTo(new Vector2Int(0, 2)));
+            Assert.That(PrototypeLayout.VisibleGridRows(522f, 348f, 40, 174f), Is.EqualTo(new Vector2Int(3, 5)));
+            Assert.That(PrototypeLayout.VisibleGridRows(-200f, 100f, 40, 174f), Is.EqualTo(new Vector2Int(0, 0)));
+            Assert.That(PrototypeLayout.VisibleGridRows(0f, 292f, 0, 174f), Is.EqualTo(new Vector2Int(0, 0)));
         }
 
         [TestCase(false, 0, false, 0f)]
         [TestCase(true, 0, false, 34f)]
         [TestCase(true, 0, true, 64f)]
-        [TestCase(true, 1, false, 196f)]
-        [TestCase(true, 3, false, 508f)]
+        [TestCase(true, 1, false, 214f)]
+        [TestCase(true, 3, false, 562f)]
         public void SharedViewportPlacesRegularRowsAfterOnlyVisiblePendingContent(
             bool hasPendingHeader, int pendingRows, bool showPendingEmpty, float expectedRegularTop)
         {
             Assert.That(PrototypeLayout.CombinationRegularTop(hasPendingHeader, pendingRows,
-                showPendingEmpty, 26f, 156f, 28f), Is.EqualTo(expectedRegularTop));
+                showPendingEmpty, 26f, 174f, 28f), Is.EqualTo(expectedRegularTop));
         }
 
         [Test]
