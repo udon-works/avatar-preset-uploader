@@ -29,7 +29,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal void Initialize(AvatarPresetSettings value)
         {
             settings = value;
-            groupList = CreateGroupList();
             RefreshViews();
         }
 
@@ -101,8 +100,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
         ReorderableList CreateOptionList(string groupId)
         {
-            var view = new List<PresetOption>();
-            optionViews.Add(groupId, view);
+            var view = optionViews[groupId];
             var list = new ReorderableList(view, typeof(PresetOption), true, false, false, false);
             list.headerHeight = 3f;
             list.footerHeight = 0f;
@@ -121,7 +119,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 if (group != null && oldIndex != newIndex)
                     ConfigureEditorActions.Commit(settings, "Reorder option", () => ConfigureEditorActions.Move(group.options, oldIndex, newIndex));
             };
-            optionLists.Add(groupId, list);
             return list;
         }
 
@@ -162,15 +159,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             if (!settings) return;
             groupView.Clear();
             groupView.AddRange(settings.groups);
+            optionViews.Clear();
+            optionLists.Clear();
             foreach (var group in settings.groups)
             {
-                if (!optionLists.ContainsKey(group.id)) CreateOptionList(group.id);
-                var view = optionViews[group.id];
-                view.Clear();
-                view.AddRange(group.options);
-                optionLists[group.id].list = view;
+                var view = new List<PresetOption>(group.options);
+                optionViews.Add(group.id, view);
+                optionLists.Add(group.id, CreateOptionList(group.id));
             }
-            groupList.list = groupView;
+            groupList = CreateGroupList();
             Repaint();
         }
     }
@@ -197,8 +194,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             try
             {
                 window.ShowUtility();
-                window.position = new Rect(200f, 160f, 620f, 500f);
                 window.Focus();
+                window.position = new Rect(200f, 160f, 620f, 500f);
                 window.Repaint();
                 yield return null;
 

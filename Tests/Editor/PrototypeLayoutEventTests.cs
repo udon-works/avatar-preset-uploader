@@ -395,6 +395,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 window.wantsMouseMove = true;
                 window.position = new Rect(80f, 80f, 720f, 560f);
                 window.ShowUtility();
+                window.Focus();
+                window.position = new Rect(80f, 80f, 720f, 560f);
                 yield return null;
                 yield return null;
 

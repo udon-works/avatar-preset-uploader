@@ -55,11 +55,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         {
             var window = ScriptableObject.CreateInstance<CombinationNameFieldEventWindow>();
             window.position = new Rect(160f, 140f, 360f, 300f);
+            string originalName = window.value;
             try
             {
                 window.ShowUtility();
-                window.position = new Rect(160f, 140f, 360f, 300f);
                 window.Focus();
+                window.position = new Rect(160f, 140f, 360f, 300f);
                 window.Repaint();
                 yield return null;
                 Assert.That(window.nameRect.height, Is.GreaterThan(window.lineHeight));
@@ -73,20 +74,27 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(window.nativeTextVisible, Is.True);
                 Assert.That(window.wrappedLabelVisible, Is.False);
                 yield return TypeCharacter(window, '!');
+                var textEditor = GUIUtility.GetStateObject(typeof(TextEditor), GUIUtility.keyboardControl) as TextEditor;
+                Assert.That(textEditor, Is.Not.Null);
+                Assert.That(textEditor.text, Is.EqualTo(originalName + "!"),
+                    "The native delayed field contains the pending character before Escape cancels it.");
                 yield return Press(window, KeyCode.Escape);
-                Assert.That(window.value, Is.EqualTo("日本語の長い名前を利用幅に合わせて折り返すテスト表示名です"));
+                Assert.That(window.value, Is.EqualTo(originalName));
 
+                yield return ClickField(window);
+                Assert.That(window.focusedName, Is.EqualTo(CombinationNameFieldEventWindow.ControlName),
+                    "Escape cancels the pending draft; click explicitly to begin the next delayed edit.");
                 yield return TypeCharacter(window, 'A');
                 yield return Press(window, KeyCode.Return);
-                Assert.That(window.value, Is.EqualTo("日本語の長い名前を利用幅に合わせて折り返すテスト表示名ですA"));
+                Assert.That(window.value, Is.EqualTo(originalName + "A"));
                 Assert.That(window.focusedControlIds, Is.Not.Empty);
                 Assert.That(new HashSet<int>(window.focusedControlIds).Count, Is.EqualTo(1));
                 Assert.That(window.visibleTextRendererCounts, Is.All.EqualTo(1));
 
                 Undo.PerformUndo();
-                Assert.That(window.value, Is.EqualTo("日本語の長い名前を利用幅に合わせて折り返すテスト表示名です"));
+                Assert.That(window.value, Is.EqualTo(originalName));
                 Undo.PerformRedo();
-                Assert.That(window.value, Is.EqualTo("日本語の長い名前を利用幅に合わせて折り返すテスト表示名ですA"));
+                Assert.That(window.value, Is.EqualTo(originalName + "A"));
 
                 window.value = "短い名前";
                 window.Repaint();
