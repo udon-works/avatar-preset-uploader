@@ -16,12 +16,18 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal string focusedName;
         internal bool nativeTextVisible;
         internal bool wrappedLabelVisible;
+        internal int nameControlId;
         internal readonly List<int> focusedControlIds = new List<int>();
         internal readonly List<int> visibleTextRendererCounts = new List<int>();
         internal readonly List<float> nameHeights = new List<float>();
+        internal readonly List<string> eventTrace = new List<string>();
 
         void OnGUI()
         {
+            Event currentEvent = Event.current;
+            string rawType = currentEvent.rawType.ToString();
+            string eventType = currentEvent.type.ToString();
+            int character = currentEvent.character;
             float width = Mathf.Max(80f, position.width - 24f);
             GUIStyle labelStyle = EditorStyles.wordWrappedLabel;
             lineHeight = Mathf.Max(18f, labelStyle.lineHeight);
@@ -39,7 +45,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Undo.FlushUndoRecordObjects();
             }
             focusedName = GUI.GetNameOfFocusedControl();
-            if (focusedName == ControlName) focusedControlIds.Add(GUIUtility.keyboardControl);
+            if (focusedName == ControlName)
+            {
+                nameControlId = GUIUtility.keyboardControl;
+                focusedControlIds.Add(nameControlId);
+            }
+            eventTrace.Add("raw=" + rawType + " type=" + eventType + " char=" + character +
+                " postType=" + currentEvent.type + " focus=" + focusedName + " keyboard=" + GUIUtility.keyboardControl +
+                " nameId=" + nameControlId);
+            if (eventTrace.Count > 160) eventTrace.RemoveAt(0);
             visibleTextRendererCounts.Add((nativeTextVisible ? 1 : 0) + (wrappedLabelVisible ? 1 : 0));
             nameHeights.Add(height);
             if (visibleTextRendererCounts.Count > 160) visibleTextRendererCounts.RemoveAt(0);
@@ -74,12 +88,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(window.nativeTextVisible, Is.True);
                 Assert.That(window.wrappedLabelVisible, Is.False);
                 yield return TypeCharacter(window, '!');
-                var textEditor = GUIUtility.GetStateObject(typeof(TextEditor), GUIUtility.keyboardControl) as TextEditor;
-                Assert.That(textEditor, Is.Not.Null);
-                Assert.That(textEditor.text, Is.EqualTo(originalName + "!"),
-                    "The native delayed field contains the pending character before Escape cancels it.");
+                yield return Press(window, KeyCode.Return);
+                Assert.That(window.value, Is.EqualTo(originalName + "!"), TraceMessage(window));
+                Undo.PerformUndo();
+                Assert.That(window.value, Is.EqualTo(originalName), TraceMessage(window));
+
+                yield return ClickField(window);
+                yield return TypeCharacter(window, '!');
                 yield return Press(window, KeyCode.Escape);
-                Assert.That(window.value, Is.EqualTo(originalName));
+                Assert.That(window.value, Is.EqualTo(originalName), TraceMessage(window));
 
                 yield return ClickField(window);
                 Assert.That(window.focusedName, Is.EqualTo(CombinationNameFieldEventWindow.ControlName),
@@ -130,9 +147,19 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         {
             window.SendEvent(Event.KeyboardEvent("end"));
             yield return null;
+            Assert.That(window.focusedName, Is.EqualTo(CombinationNameFieldEventWindow.ControlName), TraceMessage(window));
+            Assert.That(window.nameControlId, Is.GreaterThan(0), TraceMessage(window));
             window.SendEvent(new Event { type = EventType.KeyDown, character = value, keyCode = KeyCode.None });
             yield return null;
-            Assert.That(window.focusedName, Is.EqualTo(CombinationNameFieldEventWindow.ControlName));
+            Assert.That(window.focusedName, Is.EqualTo(CombinationNameFieldEventWindow.ControlName), TraceMessage(window));
+            Assert.That(window.nameControlId, Is.GreaterThan(0), TraceMessage(window));
+            Assert.That(window.eventTrace.Exists(entry => entry.Contains("raw=KeyDown") &&
+                entry.Contains("char=" + (int)value)), Is.True, TraceMessage(window));
+        }
+
+        static string TraceMessage(CombinationNameFieldEventWindow window)
+        {
+            return "GUI event trace:\n" + string.Join("\n", window.eventTrace.ToArray());
         }
 
         static IEnumerator Press(CombinationNameFieldEventWindow window, KeyCode key)

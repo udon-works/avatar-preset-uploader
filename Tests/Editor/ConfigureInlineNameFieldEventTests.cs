@@ -21,6 +21,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         internal readonly List<int> focusedControlIds = new List<int>();
         internal string focusedName;
         internal Rect blankRect;
+        internal string GroupViewOrder { get { return string.Join(",", groupView.Select(group => group.id).ToArray()); } }
         readonly List<FeatureGroup> groupView = new List<FeatureGroup>();
         readonly Dictionary<string, List<PresetOption>> optionViews = new Dictionary<string, List<PresetOption>>();
         readonly Dictionary<string, ReorderableList> optionLists = new Dictionary<string, ReorderableList>();
@@ -243,10 +244,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
                 yield return DragRow(window, window.groupRows[second.id], window.groupRows[first.id]);
                 Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { second.id, first.id }), "Group reordering commits from the native drag handles.\n" + TraceMessage(window));
+                int reorderUndoGroup = Undo.GetCurrentGroup();
+                string reorderUndoName = Undo.GetCurrentGroupName();
                 Undo.PerformUndo();
-                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { first.id, second.id }));
+                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { first.id, second.id }),
+                    "Group reorder Undo should restore the settings model. undoGroup=" + reorderUndoGroup +
+                    " undoName=" + reorderUndoName + " view=" + window.GroupViewOrder + "\n" + TraceMessage(window));
                 Undo.PerformRedo();
-                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { second.id, first.id }));
+                Assert.That(settings.groups.Select(group => group.id), Is.EqualTo(new[] { second.id, first.id }),
+                    "Group reorder Redo should reapply the settings model. view=" + window.GroupViewOrder + "\n" + TraceMessage(window));
 
                 window.Repaint();
                 yield return null;
