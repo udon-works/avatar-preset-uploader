@@ -230,14 +230,14 @@ namespace UdonWorks.AvatarPresetUploader
             return label.Substring(0, length) + suffix;
         }
 
-        public static void DrawPublishFrame(float footerHeight, Action drawHeader, Action drawTable, Action drawFooter)
+        public static void DrawPublishFrame(Action drawHeader, Action drawTable, Action drawFooter)
         {
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            EditorGUILayout.BeginVertical(EditorStyles.toolbar, GUILayout.ExpandWidth(true), GUILayout.Height(88f));
+            EditorGUILayout.BeginVertical(EditorStyles.toolbar, GUILayout.ExpandWidth(true));
             drawHeader();
             EditorGUILayout.EndVertical();
             drawTable();
-            EditorGUILayout.BeginVertical(EditorStyles.toolbar, GUILayout.ExpandWidth(true), GUILayout.Height(footerHeight));
+            EditorGUILayout.BeginVertical(EditorStyles.toolbar, GUILayout.ExpandWidth(true));
             drawFooter();
             EditorGUILayout.EndVertical();
             EditorGUILayout.EndVertical();
@@ -253,6 +253,27 @@ namespace UdonWorks.AvatarPresetUploader
         {
             const float fixedHeaderHeight = 38;
             return new Rect(0, fixedHeaderHeight, width, Mathf.Max(0, height - fixedHeaderHeight));
+        }
+
+        public static float PublishNameColumnWidth(float contentWidth)
+        {
+            float maximum = Mathf.Min(270f, Mathf.Max(112f, contentWidth - 235f));
+            return Mathf.Clamp(contentWidth * .34f, Mathf.Min(112f, maximum), maximum);
+        }
+
+        public static float PublishPlatformColumnWidth(float contentWidth, float nameWidth)
+        {
+            const float platformStartChrome = 58f;
+            const float rightChrome = 3f;
+            return Mathf.Max(32f, (contentWidth - nameWidth - platformStartChrome - rightChrome) / 3f);
+        }
+
+        public static float ClampPublishPopupX(float anchorX, float windowX, float windowWidth,
+            float popupWidth, float margin = 8f)
+        {
+            float minimum = windowX + Mathf.Max(0f, margin);
+            float maximum = windowX + Mathf.Max(0f, windowWidth - popupWidth - margin);
+            return Mathf.Clamp(anchorX, minimum, Mathf.Max(minimum, maximum));
         }
 
         public static Vector2Int VisiblePublishRows(float scrollY, float viewportHeight, float[] rowHeights)

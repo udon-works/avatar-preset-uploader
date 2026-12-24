@@ -25,6 +25,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
+        public void EmptyPublishProjectionContainsNoSelectableOperationRows()
+        {
+            var rows = PublishMatrixProjection.BuildSelectionRows(settings);
+
+            Assert.That(rows, Is.Empty);
+            Assert.That(PublishMatrixProjection.SelectedUploadCount(rows), Is.Zero);
+            Assert.That(PublishMatrixProjection.SelectedDeletionCount(rows), Is.Zero);
+        }
+
+        [Test]
         public void ProjectionIncludesEnabledUploadsAndDeduplicatesPublishedDeletionRows()
         {
             var enabled = AddCombination("enabled", CombinationDecision.Enabled, true, "bp-enabled", "Enabled avatar");
@@ -297,6 +307,45 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
+        public void PublishProgressAndRetryLabelsDescribeTheCurrentRunStateAndScope()
+        {
+            var complete = new PublishRunSummary { total = 3, processed = 3, succeeded = 3 };
+            var partial = new PublishRunSummary { total = 3, processed = 3, succeeded = 1, failed = 1, canceled = 1 };
+            var canceled = new PublishRunSummary { total = 2, processed = 2, canceled = 2 };
+
+            Assert.That(AvatarPresetUploaderWindow.PublishRunState(complete, false, false), Is.EqualTo("Complete"));
+            Assert.That(AvatarPresetUploaderWindow.PublishRunState(partial, false, false), Is.EqualTo("Partial"));
+            Assert.That(AvatarPresetUploaderWindow.PublishRunState(canceled, false, false), Is.EqualTo("Canceled"));
+            Assert.That(AvatarPresetUploaderWindow.PublishRunState(complete, true, false), Is.EqualTo("Running"));
+            Assert.That(AvatarPresetUploaderWindow.PublishRunState(partial, true, true), Is.EqualTo("Paused"));
+            Assert.That(AvatarPresetUploaderWindow.RetryPublishLabel(2, 2), Is.EqualTo("Retry failed (2)"));
+            Assert.That(AvatarPresetUploaderWindow.RetryPublishLabel(0, 3), Is.EqualTo("Retry unfinished (3)"));
+            Assert.That(AvatarPresetUploaderWindow.RetryPublishLabel(1, 3), Is.EqualTo("Retry failed / unfinished (3)"));
+        }
+
+        [Test]
+        public void RunParticipationIsTrackedPerPlatformAndDeletionErrorIdentityIncludesBlueprint()
+        {
+            var combination = AddCombination("avatar", CombinationDecision.Enabled, true, "bp-current", "Avatar");
+            var windows = settings.FindPlatform(combination.id, UploadPlatform.Windows);
+            var android = settings.FindPlatform(combination.id, UploadPlatform.Android);
+            windows.upload = OperationStatus.Uploading;
+            android.upload = OperationStatus.Uploaded;
+            settings.runPlatformKeys.Add(DemoPipeline.RunPlatformKey(windows));
+
+            Assert.That(PublishMatrixProjection.IsPlatformParticipant(settings, windows), Is.True);
+            Assert.That(PublishMatrixProjection.IsPlatformParticipant(settings, android), Is.False);
+            Assert.That(PublishMatrixProjection.IsPlatformParticipant(settings, null), Is.False);
+            Assert.That(PublishMatrixProjection.SameErrorIdentity(true, "avatar", UploadPlatform.Windows, "bp-current",
+                true, "avatar", UploadPlatform.IOS, "bp-current"), Is.True,
+                "Avatar-wide deletion navigation is keyed by combination and Blueprint identity.");
+            Assert.That(PublishMatrixProjection.SameErrorIdentity(true, "avatar", UploadPlatform.Windows, "bp-old",
+                true, "avatar", UploadPlatform.IOS, "bp-current"), Is.False);
+            Assert.That(PublishMatrixProjection.SameErrorIdentity(false, "avatar", UploadPlatform.Windows, "bp-current",
+                false, "avatar", UploadPlatform.Android, "bp-current"), Is.False);
+        }
+
+        [Test]
         public void SuccessfulDeletionClearsActivePublicationAndKeepsBlueprintHistoryForNewUpload()
         {
             var combination = AddCombination("avatar", CombinationDecision.Disabled, true, "bp-original", "Historical avatar");
@@ -553,6 +602,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(PublishMatrixProjection.NextErrorIndex(-1, -1, 3), Is.EqualTo(2));
             Assert.That(PublishMatrixProjection.NextErrorIndex(-1, 1, 3), Is.Zero);
             Assert.That(PublishMatrixProjection.NextErrorIndex(0, 1, 0), Is.EqualTo(-1));
+            Assert.That(PublishMatrixProjection.CanNavigateErrors(1), Is.False);
+            Assert.That(PublishMatrixProjection.CanNavigateErrors(2), Is.True);
 
             settings.errorCombinationId = "avatar";
             settings.errorBlueprintId = "bp-avatar";

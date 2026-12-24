@@ -133,8 +133,11 @@ namespace UdonWorks.AvatarPresetUploader
         internal static bool IsParticipant(AvatarPresetSettings settings, PublishMatrixRow row)
         {
             if (row.isDeletion) return settings.runDeletionKeys.Contains(AvatarPresetSettings.DeletionKey(row.combinationId, row.blueprintId));
-            return row.platforms.Any(x => x != null && settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(x)));
+            return row.platforms.Any(x => IsPlatformParticipant(settings, x));
         }
+
+        internal static bool IsPlatformParticipant(AvatarPresetSettings settings, PlatformRecord state) =>
+            state != null && settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(state));
 
         internal static int SelectedUploadCount(IEnumerable<PublishMatrixRow> rows) =>
             rows.Where(x => !x.isDeletion).SelectMany(x => x.platforms).Count(x => x != null && x.selected);
@@ -213,6 +216,16 @@ namespace UdonWorks.AvatarPresetUploader
             if (count <= 0) return -1;
             if (currentIndex < 0 || currentIndex >= count) return direction < 0 ? count - 1 : 0;
             return (currentIndex + (direction < 0 ? -1 : 1) + count) % count;
+        }
+
+        internal static bool CanNavigateErrors(int count) => count > 1;
+
+        internal static bool SameErrorIdentity(bool candidateDeletion, string candidateCombinationId,
+            UploadPlatform candidatePlatform, string candidateBlueprintId, bool currentDeletion,
+            string currentCombinationId, UploadPlatform currentPlatform, string currentBlueprintId)
+        {
+            return candidateDeletion == currentDeletion && candidateCombinationId == currentCombinationId &&
+                candidateBlueprintId == currentBlueprintId && (candidateDeletion || candidatePlatform == currentPlatform);
         }
 
         internal static void SetRowSelection(PublishMatrixRow row, bool selected, bool skipLatest)

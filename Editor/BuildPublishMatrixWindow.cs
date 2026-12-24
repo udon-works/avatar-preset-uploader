@@ -9,7 +9,6 @@ namespace UdonWorks.AvatarPresetUploader
     public sealed partial class AvatarPresetUploaderWindow
     {
         const float PublishHeaderHeight = 38f;
-        const float PublishFooterHeight = 58f;
         const float PublishRowMinimumHeight = 68f;
         const float PublishPaneDividerHeight = 6f;
         bool draggingPublishErrorPane;
@@ -41,50 +40,123 @@ namespace UdonWorks.AvatarPresetUploader
                 ? rows.Count(row => PublishMatrixProjection.IsParticipant(settings, row))
                 : PublishMatrixProjection.SelectedAvatarCount(rows);
 
-            PrototypeLayout.DrawPublishFrame(PublishFooterHeight,
-                () => DrawPublishHeader(rows, pending, avatarCount, uploadCount, deletionCount),
+            PrototypeLayout.DrawPublishFrame(
+                () => DrawPublishHeader(pending, avatarCount, uploadCount, deletionCount),
                 () => DrawPublishTable(rows),
                 () => DrawPublishFooter(operationCount));
         }
 
-        void DrawPublishHeader(List<PublishMatrixRow> rows, int pending, int avatars, int uploads, int deletions)
+        void DrawPublishHeader(int pending, int avatars, int uploads, int deletions)
         {
             EditorGUILayout.BeginHorizontal();
-            GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel);
+            GUILayout.Label("Build & Publish · SIMULATION", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
             GUILayout.FlexibleSpace();
-            GUILayout.Label("Avatars " + avatars + "   Uploads " + uploads + "   Deletions " + deletions, EditorStyles.miniLabel);
+            GUILayout.Label("Avatars " + avatars + "  |  Uploads " + uploads + "  |  Deletions " + deletions,
+                EditorStyles.wordWrappedMiniLabel, GUILayout.ExpandWidth(true));
             EditorGUILayout.EndHorizontal();
             if (settings.showRunResults)
             {
                 var counts = PublishMatrixProjection.GetRunSummary(settings);
-                GUILayout.Label("Processed " + counts.processed + "/" + counts.total + "   Succeeded " + counts.succeeded +
-                    "   Running " + counts.running + "   Failed " + counts.failed + "   Queued " + counts.queued +
-                    (counts.canceled > 0 ? "   Canceled " + counts.canceled : ""), EditorStyles.miniLabel);
-                if (pending > 0) DrawPendingPublishWarning(pending);
+                bool active = DemoPipeline.HasWork(settings);
+                EditorGUILayout.BeginHorizontal();
+                GUILayout.Label(PublishRunState(counts, active, settings.sharedFailurePaused), EditorStyles.boldLabel,
+                    GUILayout.ExpandWidth(false));
+                Rect progressRect = GUILayoutUtility.GetRect(0f, 14f, GUILayout.ExpandWidth(true));
+                float progress = counts.total == 0 ? 0f : Mathf.Clamp01((float)counts.processed / counts.total);
+                EditorGUI.ProgressBar(progressRect, progress, counts.processed + " / " + counts.total + " processed");
+                EditorGUILayout.EndHorizontal();
+                GUILayout.Label("Succeeded " + counts.succeeded + "  |  Running " + counts.running +
+                    "  |  Failed " + counts.failed + "  |  Queued " + counts.queued +
+                    "  |  Canceled " + counts.canceled, EditorStyles.wordWrappedMiniLabel);
+                if (active)
+                {
+                    string current = CurrentPublishOperation(out float currentProgress, out bool hasProgress);
+                    if (!string.IsNullOrEmpty(current))
+                    {
+                        EditorGUILayout.BeginHorizontal();
+                        GUILayout.Label("Current: " + current, EditorStyles.wordWrappedMiniLabel, GUILayout.ExpandWidth(true));
+                        if (hasProgress) GUILayout.Label(Mathf.RoundToInt(currentProgress * 100f) + "%", EditorStyles.miniLabel, GUILayout.Width(38f));
+                        EditorGUILayout.EndHorizontal();
+                    }
+                }
             }
             else if (pending > 0)
             {
-                DrawPendingPublishWarning(pending);
+                GUILayout.Label("Choose eligible platform uploads and avatar-wide deletions below.", EditorStyles.wordWrappedMiniLabel);
             }
             else
             {
-                GUILayout.Label("Freshness is separate from operation state. No SDK or network operations are performed.", EditorStyles.miniLabel);
+                GUILayout.Label("Choose eligible platform uploads and avatar-wide deletions below.", EditorStyles.wordWrappedMiniLabel);
             }
-            if (settings.sharedFailurePaused)
-                GUILayout.Label("Paused · shared simulated pipeline failure", EditorStyles.boldLabel);
+            if (pending > 0) DrawPendingPublishWarning(pending);
         }
 
         void DrawPendingPublishWarning(int pending)
         {
             EditorGUILayout.BeginHorizontal();
-            GUILayout.Label("Warning: " + pending + " Pending combination(s) are excluded from synchronization and deletion.",
-                EditorStyles.wordWrappedMiniLabel, GUILayout.ExpandWidth(true));
+            EditorGUILayout.HelpBox(pending + " Pending combination(s) are excluded from uploads and deletion.",
+                MessageType.Warning, GUILayout.ExpandWidth(true));
             if (GUILayout.Button("Review", EditorStyles.miniButton, GUILayout.Width(68)))
             {
                 tab = 1;
                 Repaint();
             }
             EditorGUILayout.EndHorizontal();
+        }
+
+        internal static string PublishRunState(PublishRunSummary counts, bool active, bool paused)
+        {
+            if (paused) return "Paused";
+            if (active) return "Running";
+            if (counts.total == 0) return "No operations";
+            if (counts.canceled == counts.total && counts.failed == 0) return "Canceled";
+            return counts.processed < counts.total || counts.failed > 0 || counts.canceled > 0 ? "Partial" : "Complete";
+        }
+
+        string CurrentPublishOperation(out float progress, out bool hasProgress)
+        {
+            progress = 0f;
+            hasProgress = false;
+            foreach (string key in settings.runPlatformKeys)
+            {
+                var state = settings.platforms.FirstOrDefault(x => DemoPipeline.RunPlatformKey(x) == key);
+                if (state == null) continue;
+                bool current = state.build == OperationStatus.Building || state.upload == OperationStatus.Uploading ||
+                    state.upload == OperationStatus.Verifying;
+                if (!current) continue;
+                string operation = state.upload == OperationStatus.Verifying ? "Verifying upload" :
+                    state.upload == OperationStatus.Uploading ? "Uploading" : "Building";
+                progress = state.progress;
+                hasProgress = true;
+                var combination = settings.FindCombination(state.combinationId);
+                return (settings.DisplayName(combination) ?? state.combinationId) + " · " +
+                    PlatformHeader(state.platform) + " · " + operation;
+            }
+            foreach (string key in settings.runDeletionKeys)
+            {
+                var deletion = settings.FindDeletionByKey(key);
+                if (deletion == null || deletion.status != DeletionStatus.Deleting && deletion.status != DeletionStatus.Verifying) continue;
+                progress = deletion.progress;
+                hasProgress = true;
+                return (deletion.historicalName ?? deletion.combinationId) + " · All platforms · " +
+                    (deletion.status == DeletionStatus.Verifying ? "Verifying deletion" : "Deleting");
+            }
+            foreach (string key in settings.runPlatformKeys)
+            {
+                var state = settings.platforms.FirstOrDefault(x => DemoPipeline.RunPlatformKey(x) == key);
+                if (state == null || state.build != OperationStatus.Queued && state.upload != OperationStatus.Queued) continue;
+                string operation = state.build == OperationStatus.Queued ? "Build queued" : "Upload queued";
+                var combination = settings.FindCombination(state.combinationId);
+                return (settings.DisplayName(combination) ?? state.combinationId) + " · " +
+                    PlatformHeader(state.platform) + " · " + operation;
+            }
+            foreach (string key in settings.runDeletionKeys)
+            {
+                var deletion = settings.FindDeletionByKey(key);
+                if (deletion == null || deletion.status != DeletionStatus.Queued) continue;
+                return (deletion.historicalName ?? deletion.combinationId) + " · All platforms · Deletion queued";
+            }
+            return "";
         }
 
         void DrawPublishTable(List<PublishMatrixRow> rows)
@@ -111,41 +183,51 @@ namespace UdonWorks.AvatarPresetUploader
             float width = Mathf.Max(1f, area.width);
             float contentWidth = PrototypeLayout.CombinationViewportContentWidth(width,
                 PrototypeLayout.ScrollbarGutter(GUI.skin.verticalScrollbar, 16f));
-            float nameWidth = Mathf.Clamp(contentWidth * .34f, 126f, 270f);
+            float nameWidth = PrototypeLayout.PublishNameColumnWidth(contentWidth);
             float checkWidth = 25f;
             float infoWidth = 22f;
             float nameX = 5f + checkWidth;
             float infoX = nameX + nameWidth + 3f;
             float platformX = infoX + infoWidth + 3f;
-            float platformWidth = Mathf.Max(48f, (contentWidth - platformX - 3f) / 3f);
+            float platformWidth = PrototypeLayout.PublishPlatformColumnWidth(contentWidth, nameWidth);
             Rect header = new Rect(area.x, area.y, width, PublishHeaderHeight);
             GUI.Box(header, GUIContent.none, EditorStyles.toolbar);
-            bool selectionVisible = !settings.showRunResults && !DemoPipeline.HasWork(settings);
+            bool selectionVisible = rows.Count > 0 && !settings.showRunResults && !DemoPipeline.HasWork(settings);
             if (selectionVisible)
             {
                 var aggregate = PublishMatrixProjection.AggregateWholeTable(rows);
-                bool next = DrawPublishCheckbox(new Rect(header.x + 3f, header.y + 8f, 20f, 20f), aggregate.all, aggregate.mixed,
+                bool next = DrawPublishCheckbox(new Rect(header.x + 3f, header.y + 9f, 19f, 19f), aggregate.all, aggregate.mixed,
                     "Publish_All", "Select or clear all platform uploads and deletion candidates");
                 if (next != aggregate.all) SetWholeMatrix(next);
-                GUI.Label(new Rect(header.x + nameX, header.y + 2f, nameWidth, 18f), "Avatar", EditorStyles.boldLabel);
+                GUI.Label(new Rect(header.x + nameX, header.y + 9f, nameWidth, 19f), "Avatar", EditorStyles.boldLabel);
             }
-            else GUI.Label(new Rect(header.x + nameX, header.y + 2f, nameWidth, 18f), "Avatar", EditorStyles.boldLabel);
+            else GUI.Label(new Rect(header.x + nameX, header.y + 9f, nameWidth, 19f), "Avatar", EditorStyles.boldLabel);
             for (int index = 0; index < AvatarPresetSettings.AllPlatforms.Length; index++)
             {
                 float x = header.x + platformX + index * platformWidth;
-                GUI.Label(new Rect(x + 4f, header.y + 1f, platformWidth - 8f, 18f), PlatformHeader(AvatarPresetSettings.AllPlatforms[index]), EditorStyles.boldLabel);
                 if (selectionVisible)
                 {
                     UploadPlatform platform = AvatarPresetSettings.AllPlatforms[index];
                     var states = rows.Where(x => !x.isDeletion).Select(x => x.platforms[index]).Where(x => x != null).ToList();
                     var aggregate = PublishMatrixProjection.Aggregate(states.Select(state => state.selected));
-                    bool next = DrawPublishCheckbox(new Rect(x + 4f, header.y + 19f, 19f, 17f), aggregate.all, aggregate.mixed,
+                    bool next = DrawPublishCheckbox(new Rect(x + 2f, header.y + 9f, 19f, 19f), aggregate.all, aggregate.mixed,
                         "Publish_Column_" + platform, "Select or clear uploads for " + PlatformHeader(platform));
                     if (next != aggregate.all) SetPublishColumn(platform, next);
                 }
+                GUI.Label(new Rect(x + (selectionVisible ? 23f : 4f), header.y + 9f,
+                    platformWidth - (selectionVisible ? 25f : 8f), 19f),
+                    PlatformHeader(AvatarPresetSettings.AllPlatforms[index]), EditorStyles.boldLabel);
             }
 
             Rect viewport = new Rect(area.x, header.yMax, area.width, Mathf.Max(1f, area.height - header.height));
+            if (rows.Count == 0)
+            {
+                GUI.Label(new Rect(viewport.x + 12f, viewport.y + 12f, Mathf.Max(1f, viewport.width - 24f), 36f),
+                    settings.showRunResults ? "No operations are in this run snapshot." :
+                    "No eligible uploads or published avatar deletions are available.", EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+            Rect editorScreenRect = GUIUtility.GUIToScreenRect(new Rect(0f, 0f, position.width, position.height));
             float[] rowHeights = rows.Select(row => PublishRowHeight(row, nameWidth)).ToArray();
             float[] rowOffsets = PrototypeLayout.PublishRowOffsets(rowHeights);
             float contentHeight = PrototypeLayout.PublishOffsetHeight(rowOffsets);
@@ -169,23 +251,25 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 float y = PrototypeLayout.PublishRowTopFromOffsets(rowOffsets, index);
                 DrawPublishRow(new Rect(0f, y, contentWidth, rowHeights[index]), rows[index], index,
-                    nameX, nameWidth, infoX, infoWidth, platformX, platformWidth, selectionVisible);
+                    nameX, nameWidth, infoX, infoWidth, platformX, platformWidth, selectionVisible, editorScreenRect);
             }
             GUI.EndScrollView();
         }
 
         void DrawPublishRow(Rect rect, PublishMatrixRow row, int index, float nameX, float nameWidth,
-            float infoX, float infoWidth, float platformX, float platformWidth, bool selectionVisible)
+            float infoX, float infoWidth, float platformX, float platformWidth, bool selectionVisible, Rect editorScreenRect)
         {
-            bool participant = settings.showRunResults && PublishMatrixProjection.IsParticipant(settings, row);
-            Color previousGuiColor = GUI.color;
-            Color background = index % 2 == 0
-                ? new Color(.2f, .2f, .2f, .18f)
-                : new Color(.2f, .2f, .2f, .08f);
-            if (row.isDeletion) background = new Color(.58f, .18f, .16f, .13f);
-            if (settings.showRunResults && !participant) background.a *= .45f;
+            Color background = EditorGUIUtility.isProSkin
+                ? (index % 2 == 0 ? new Color(.8f, .8f, .8f, .13f) : new Color(.8f, .8f, .8f, .055f))
+                : (index % 2 == 0 ? new Color(.12f, .24f, .38f, .10f) : new Color(.12f, .24f, .38f, .035f));
+            if (row.isDeletion)
+                background = EditorGUIUtility.isProSkin
+                    ? new Color(.75f, .16f, .13f, row.deletion.selected ? .18f : .09f)
+                    : new Color(.72f, .13f, .10f, row.deletion.selected ? .14f : .065f);
             EditorGUI.DrawRect(rect, background);
-            if (settings.showRunResults && !participant) GUI.color = new Color(GUI.color.r, GUI.color.g, GUI.color.b, .52f);
+            if (row.isDeletion)
+                EditorGUI.DrawRect(new Rect(rect.x, rect.y, 3f, rect.height),
+                    EditorGUIUtility.isProSkin ? new Color(.84f, .28f, .24f, .75f) : new Color(.72f, .13f, .10f, .55f));
             var rowAggregate = row.isDeletion
                 ? new PublishSelectionAggregate(row.deletion.selected, row.deletion.selected, false)
                 : PublishMatrixProjection.Aggregate(row.platforms.Select(x => x != null && x.selected));
@@ -203,7 +287,12 @@ namespace UdonWorks.AvatarPresetUploader
             GUI.Label(new Rect(rect.x + nameX, nameTop, nameWidth, nameHeight), row.name ?? "(unnamed)", EditorStyles.wordWrappedLabel);
             Rect infoRect = new Rect(rect.x + infoX, nameTop, 19f, 19f);
             if (GUI.Button(infoRect, new GUIContent("i", "Show combination and Blueprint IDs"), EditorStyles.miniButton))
-                PopupWindow.Show(GUIUtility.GUIToScreenRect(infoRect), new PublishIdsPopup(row.combinationId, row.blueprintId));
+            {
+                float popupWidth = PublishIdsPopup.WidthForAvailable(position.width);
+                Rect anchor = GUIUtility.GUIToScreenRect(infoRect);
+                anchor.x = PrototypeLayout.ClampPublishPopupX(anchor.x, editorScreenRect.x, editorScreenRect.width, popupWidth);
+                PopupWindow.Show(anchor, new PublishIdsPopup(row.combinationId, row.blueprintId, popupWidth));
+            }
 
             if (row.isDeletion)
             {
@@ -213,16 +302,54 @@ namespace UdonWorks.AvatarPresetUploader
                 float mergedX = rect.x + platformX + 2f;
                 float mergedWidth = platformWidth * 3f - 6f;
                 Rect merged = new Rect(mergedX, rect.y + 4f, mergedWidth, rect.height - 8f);
-                Color deleteTint = EditorGUIUtility.isProSkin ? new Color(.45f, .18f, .16f, .18f) : new Color(.75f, .25f, .22f, .10f);
+                Color deleteTint = EditorGUIUtility.isProSkin
+                    ? new Color(.62f, .12f, .10f, row.deletion.selected ? .24f : .12f)
+                    : new Color(.78f, .16f, .12f, row.deletion.selected ? .18f : .085f);
                 EditorGUI.DrawRect(merged, deleteTint);
                 bool errorCell = IsCurrentDeletionError(row.deletion);
-                string status = DeletionLabel(row.deletion.status);
-                string tooltip = row.deletion.error;
-                if (row.deletion.status == DeletionStatus.DeleteFailed && GUI.Button(merged, new GUIContent(status + " · SIMULATED", tooltip), EditorStyles.miniButton))
-                    OpenDeletionError(row.deletion);
+                bool participant = settings.showRunResults && PublishMatrixProjection.IsParticipant(settings, row);
+                if (settings.showRunResults && !participant)
+                {
+                    DrawPublishStatus(new Rect(merged.x + 6f, merged.y + 3f, merged.width - 12f, 20f),
+                        "— Not in this run", false, false, true);
+                    if (row.deletion.status == DeletionStatus.DeleteFailed)
+                    {
+                        Color old = GUI.color;
+                        GUI.color = new Color(.95f, .30f, .25f, 1f);
+                        if (GUI.Button(new Rect(merged.x + 6f, merged.y + 25f, merged.width - 12f, 20f),
+                            new GUIContent("! Previous deletion failure · Details", row.deletion.error), EditorStyles.miniButton))
+                            OpenDeletionError(row.deletion);
+                        GUI.color = old;
+                    }
+                }
+                else if (!settings.showRunResults)
+                {
+                    GUIContent trash = EditorGUIUtility.IconContent("TreeEditor.Trash", "Delete avatar across all platforms");
+                    GUI.Label(new Rect(merged.x + 5f, merged.y + 3f, 18f, 18f), trash);
+                    GUI.Label(new Rect(merged.x + 25f, merged.y + 2f, merged.width - 31f, 20f),
+                        "Delete avatar · All platforms", EditorStyles.miniLabel);
+                    GUI.Label(new Rect(merged.x + 25f, merged.y + 21f, merged.width - 31f, 18f),
+                        row.deletion.selected ? "Selected" : "Not selected", EditorStyles.miniLabel);
+                    if (row.deletion.status == DeletionStatus.DeleteFailed &&
+                        GUI.Button(new Rect(merged.x + 5f, merged.yMax - 20f, Mathf.Max(30f, merged.width - 10f), 18f),
+                            new GUIContent("! Delete failed · Details", row.deletion.error), EditorStyles.miniButton))
+                        OpenDeletionError(row.deletion);
+                }
                 else
                 {
-                    GUI.Label(new Rect(merged.x + 6f, merged.y + 3f, merged.width - 12f, 19f), status + " · SIMULATED", EditorStyles.miniLabel);
+                    bool failed = row.deletion.status == DeletionStatus.DeleteFailed;
+                    bool succeeded = row.deletion.status == DeletionStatus.Deleted;
+                    string status = failed ? "! Delete failed · Details" : succeeded ? "✓ Deleted" : DeletionLabel(row.deletion.status);
+                    Rect statusRect = new Rect(merged.x + 6f, merged.y + 3f, merged.width - 12f, 20f);
+                    if (failed)
+                    {
+                        Color old = GUI.color;
+                        GUI.color = new Color(.95f, .30f, .25f, 1f);
+                        if (GUI.Button(statusRect, new GUIContent(status, row.deletion.error), EditorStyles.miniButton))
+                            OpenDeletionError(row.deletion);
+                        GUI.color = old;
+                    }
+                    else DrawPublishStatus(statusRect, status, succeeded, false, false);
                     if (row.deletion.status == DeletionStatus.Deleting || row.deletion.status == DeletionStatus.Verifying)
                     {
                         Rect progress = new Rect(merged.x + 6f, merged.yMax - 20f, Mathf.Max(12f, merged.width - 42f), 12f);
@@ -247,28 +374,83 @@ namespace UdonWorks.AvatarPresetUploader
                             "Select upload for " + (row.name ?? "avatar") + " on " + PlatformHeader(state.platform));
                         if (next != state.selected) SetPublishTarget(state, next);
                     }
-                    float labelY = rect.y + (selectionVisible ? 22f : 5f);
-                    string operation = OperationLabel(state);
+                    float labelY = rect.y + 5f;
                     bool errorCell = IsCurrentUploadError(row, state.platform);
-                    Rect statusRect = new Rect(x, labelY, cellWidth, 18f);
-                    if (state.build == OperationStatus.BuildFailed || state.upload == OperationStatus.UploadFailed)
+                    Rect statusRect;
+                    if (settings.showRunResults)
                     {
-                        if (GUI.Button(statusRect, new GUIContent(operation + " · DEMO", state.error), EditorStyles.miniButton))
-                            OpenUploadError(row, state.platform);
+                        bool participant = PublishMatrixProjection.IsPlatformParticipant(settings, state);
+                        if (!participant)
+                        {
+                            statusRect = new Rect(x, labelY + 3f, cellWidth, 20f);
+                            EditorGUI.DrawRect(new Rect(x, rect.y + 2f, cellWidth, rect.height - 4f),
+                                EditorGUIUtility.isProSkin ? new Color(.3f, .3f, .3f, .12f) : new Color(.2f, .2f, .2f, .055f));
+                            DrawPublishStatus(statusRect, "— Not in this run", false, false, true);
+                            if (state.build == OperationStatus.BuildFailed || state.upload == OperationStatus.UploadFailed)
+                            {
+                                statusRect = new Rect(x, labelY + 25f, cellWidth, 19f);
+                                Color old = GUI.color;
+                                GUI.color = new Color(.95f, .30f, .25f, 1f);
+                                if (GUI.Button(statusRect, new GUIContent("! Previous failure", state.error), EditorStyles.miniButton))
+                                    OpenUploadError(row, state.platform);
+                                GUI.color = old;
+                            }
+                        }
+                        else
+                        {
+                            string operation = OperationLabel(state);
+                            bool failed = state.build == OperationStatus.BuildFailed || state.upload == OperationStatus.UploadFailed;
+                            bool succeeded = state.upload == OperationStatus.Uploaded;
+                            statusRect = new Rect(x, labelY + 3f, cellWidth, 20f);
+                            if (failed)
+                            {
+                                Color old = GUI.color;
+                                GUI.color = new Color(.95f, .30f, .25f, 1f);
+                        if (GUI.Button(statusRect, new GUIContent("! " + operation, "Open failure details. " + state.error), EditorStyles.miniButton))
+                                    OpenUploadError(row, state.platform);
+                                GUI.color = old;
+                            }
+                    else DrawPublishStatus(statusRect,
+                        succeeded ? "✓ Uploaded" : operation == "Canceled" ? "× Canceled" : operation,
+                                succeeded, state.upload == OperationStatus.Canceled || state.build == OperationStatus.Canceled, false);
+                            if (state.build == OperationStatus.Building || state.upload == OperationStatus.Uploading ||
+                                state.upload == OperationStatus.Verifying)
+                            {
+                                Rect progress = new Rect(x, labelY + 27f, Mathf.Max(12f, cellWidth - 34f), 11f);
+                                EditorGUI.ProgressBar(progress, state.progress, "");
+                                GUI.Label(new Rect(progress.xMax + 2f, progress.y - 2f, 32f, 15f),
+                                    Mathf.RoundToInt(state.progress * 100f) + "%", EditorStyles.miniLabel);
+                            }
+                        }
                     }
-                    else GUI.Label(statusRect, new GUIContent(operation + " · DEMO", operation + " simulation state"), EditorStyles.miniLabel);
-                    string freshness = FreshnessLabel(DemoPipeline.Freshness(state));
-                    GUI.Label(new Rect(x, labelY + 16f, cellWidth, 16f), freshness, EditorStyles.miniLabel);
+                    else
+                    {
+                        GUI.Label(new Rect(x + 22f, labelY, Mathf.Max(1f, cellWidth - 22f), 20f),
+                            FreshnessLabel(DemoPipeline.Freshness(state)), EditorStyles.miniLabel);
+                        statusRect = new Rect(x, labelY + 21f, cellWidth, 20f);
+                        if (state.build == OperationStatus.BuildFailed || state.upload == OperationStatus.UploadFailed)
+                        {
+                            Color old = GUI.color;
+                            GUI.color = new Color(.95f, .30f, .25f, 1f);
+                            if (GUI.Button(statusRect, new GUIContent("! " + OperationLabel(state),
+                                "Open failure details. " + state.error), EditorStyles.miniButton))
+                                OpenUploadError(row, state.platform);
+                            GUI.color = old;
+                        }
+                    }
                     if (errorCell) DrawErrorCellOutline(statusRect);
-                    if (state.build == OperationStatus.Building || state.upload == OperationStatus.Uploading)
-                    {
-                        Rect progress = new Rect(x, labelY + 31f, Mathf.Max(12f, cellWidth - 36f), 11f);
-                        EditorGUI.ProgressBar(progress, state.progress, "");
-                        GUI.Label(new Rect(progress.xMax + 2f, progress.y - 2f, 34f, 15f), Mathf.RoundToInt(state.progress * 100f) + "%", EditorStyles.miniLabel);
-                    }
                 }
             }
-            GUI.color = previousGuiColor;
+        }
+
+        static void DrawPublishStatus(Rect rect, string label, bool succeeded, bool canceled, bool muted)
+        {
+            Color old = GUI.color;
+            if (succeeded) GUI.color = EditorGUIUtility.isProSkin ? new Color(.45f, .95f, .58f) : new Color(.12f, .48f, .24f);
+            else if (canceled) GUI.color = EditorGUIUtility.isProSkin ? new Color(.92f, .75f, .38f) : new Color(.55f, .38f, .12f);
+            else if (muted) GUI.color = new Color(GUI.color.r, GUI.color.g, GUI.color.b, .55f);
+            GUI.Label(rect, label, EditorStyles.miniLabel);
+            GUI.color = old;
         }
 
         static float PublishRowHeight(PublishMatrixRow row, float nameWidth)
@@ -373,9 +555,45 @@ namespace UdonWorks.AvatarPresetUploader
         void DrawPublishFooter(int selectedOperations)
         {
             EditorGUILayout.BeginHorizontal();
-            if (settings.showRunResults)
+            bool running = DemoPipeline.HasWork(settings);
+            if (!settings.showRunResults)
             {
-                using (new EditorGUI.DisabledScope(DemoPipeline.HasWork(settings)))
+                if (GUILayout.Button("Reset recommendations", EditorStyles.toolbarButton, GUILayout.Width(150))) ResetPublishRecommendations();
+                string armedFailure = ArmedPublishFailureLabel();
+                float failureButtonWidth = armedFailure == "Failure tests" ? 112f : 188f;
+                if (GUILayout.Button(new GUIContent(armedFailure,
+                    "Failure injection is simulation-only and applies to the next matching run."),
+                    EditorStyles.toolbarButton, GUILayout.Width(failureButtonWidth))) PublishFailureMenu();
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(selectedOperations == 0))
+                    if (GUILayout.Button("Synchronize (" + selectedOperations + ")", GUILayout.Width(150))) StartPublishSimulation();
+            }
+            else if (settings.sharedFailurePaused)
+            {
+                if (GUILayout.Button("Resume", GUILayout.Width(82)))
+                {
+                    DemoPipeline.ResumeAfterSharedFailure(settings);
+                    Save("Resume shared simulation failure");
+                }
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Cancel", GUILayout.Width(78)))
+                {
+                    DemoPipeline.Cancel(settings);
+                    Save("Cancel simulated operations");
+                }
+            }
+            else if (running)
+            {
+                if (GUILayout.Button(followActiveRows ? "Following" : "Follow rows", EditorStyles.toolbarButton, GUILayout.Width(92))) followActiveRows = true;
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("Cancel", GUILayout.Width(78)))
+                {
+                    DemoPipeline.Cancel(settings);
+                    Save("Cancel simulated operations");
+                }
+            }
+            else
+            {
                 if (GUILayout.Button("Back to selection", GUILayout.Width(130)))
                 {
                     settings.showRunResults = false;
@@ -388,66 +606,83 @@ namespace UdonWorks.AvatarPresetUploader
                     Save("Return to publish selection");
                 }
                 int retryable = PublishMatrixProjection.RetryableCount(settings);
-                using (new EditorGUI.DisabledScope(DemoPipeline.HasWork(settings) || retryable == 0))
-                    if (GUILayout.Button("Retry failed / unfinished (" + retryable + ")", GUILayout.Width(206))) StartPublishSimulation(true);
-                if (GUILayout.Button(followActiveRows ? "Following" : "Follow rows", EditorStyles.toolbarButton, GUILayout.Width(92))) followActiveRows = true;
+                var summary = PublishMatrixProjection.GetRunSummary(settings);
+                if (retryable > 0 && GUILayout.Button(RetryPublishLabel(summary.failed, retryable), GUILayout.Width(206)))
+                    StartPublishSimulation(true);
                 GUILayout.FlexibleSpace();
-                if (settings.sharedFailurePaused && GUILayout.Button("Resume", GUILayout.Width(82)))
-                {
-                    DemoPipeline.ResumeAfterSharedFailure(settings);
-                    Save("Resume shared simulation failure");
-                }
-                if (DemoPipeline.HasWork(settings) || settings.sharedFailurePaused)
-                    if (GUILayout.Button("Cancel", GUILayout.Width(78)))
-                    {
-                        DemoPipeline.Cancel(settings);
-                        Save("Cancel simulated operations");
-                    }
-            }
-            else
-            {
-                if (GUILayout.Button("Reset recommendations", EditorStyles.toolbarButton, GUILayout.Width(150))) ResetPublishRecommendations();
-                if (GUILayout.Button("Failure tests ▾", EditorStyles.toolbarButton, GUILayout.Width(102))) PublishFailureMenu();
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button(followActiveRows ? "Following" : "Follow rows", EditorStyles.toolbarButton, GUILayout.Width(92))) followActiveRows = true;
-                using (new EditorGUI.DisabledScope(selectedOperations == 0))
-                    if (GUILayout.Button("Synchronize · DEMO", GUILayout.Width(150))) StartPublishSimulation();
             }
             EditorGUILayout.EndHorizontal();
+        }
+
+        internal static string RetryPublishLabel(int failed, int retryable)
+        {
+            if (failed > 0) return "Retry failed" + (retryable > failed ? " / unfinished" : "") + " (" + retryable + ")";
+            return "Retry unfinished (" + retryable + ")";
+        }
+
+        string ArmedPublishFailureLabel()
+        {
+            if (settings.failNextBuild) return "Failure tests: Build armed";
+            if (settings.failNextUpload) return "Failure tests: Upload armed";
+            if (settings.failNextDelete) return "Failure tests: Delete armed";
+            if (settings.failNextSharedFailure) return "Failure tests: Pause armed";
+            return "Failure tests";
         }
 
         void StartPublishSimulation(bool retryOnly = false)
         {
             if (DemoPipeline.HasWork(settings)) return;
-            if (!retryOnly)
-            {
-                var rows = PublishMatrixProjection.BuildSelectionRows(settings);
-                var uploadStates = rows.Where(x => !x.isDeletion).SelectMany(x => x.platforms).Where(x => x != null && x.selected).ToList();
-                var deletionRows = rows.Where(x => x.isDeletion && x.deletion.selected).ToList();
-                if (uploadStates.Count + deletionRows.Count == 0) return;
-                if (deletionRows.Count > 0 && !EditorUtility.DisplayDialog("Confirm avatar deletions · SIMULATED",
-                    "This synchronization includes " + deletionRows.Count + " avatar-wide deletion(s) and " + uploadStates.Count +
-                    " upload(s). Cancel leaves every operation untouched. No remote avatar operation will occur.",
-                    "Synchronize selected operations", "Cancel")) return;
-
-                settings.runPlatformKeys = uploadStates.Select(DemoPipeline.RunPlatformKey).Distinct(StringComparer.Ordinal).ToList();
-                settings.runDeletionKeys = deletionRows.Select(x => AvatarPresetSettings.DeletionKey(x.combinationId, x.blueprintId)).ToList();
-                settings.runRowKeys = rows.Select(x => x.key).ToList();
-                settings.showRunResults = true;
-                foreach (var combination in settings.combinations.Where(x => x.wasPresent && x.decision == CombinationDecision.Enabled))
-                    DemoPipeline.Queue(settings, combination, true, false,
-                        new HashSet<string>(settings.runPlatformKeys, StringComparer.Ordinal));
-                DemoPipeline.QueueDeletion(settings, settings.runDeletionKeys);
-                InjectPublishFailure(settings.runPlatformKeys, settings.runDeletionKeys);
-            }
-            else
+            if (retryOnly)
             {
                 var allowed = new HashSet<string>(settings.runPlatformKeys, StringComparer.Ordinal);
                 foreach (var combination in settings.combinations.Where(x => x.wasPresent && x.decision == CombinationDecision.Enabled))
                     DemoPipeline.Queue(settings, combination, false, true, allowed);
                 DemoPipeline.QueueDeletion(settings, settings.runDeletionKeys, true);
                 InjectPublishFailure(settings.runPlatformKeys, settings.runDeletionKeys);
+                FinishPublishSimulation(true);
+                return;
             }
+
+            var rows = PublishMatrixProjection.BuildSelectionRows(settings);
+            List<string> uploadKeys = rows.Where(x => !x.isDeletion).SelectMany(x => x.platforms)
+                .Where(x => x != null && x.selected).Select(DemoPipeline.RunPlatformKey)
+                .Distinct(StringComparer.Ordinal).ToList();
+            List<PublishMatrixRow> deletionRows = rows.Where(x => x.isDeletion && x.deletion.selected).ToList();
+            List<string> deletionKeys = deletionRows
+                .Select(x => AvatarPresetSettings.DeletionKey(x.combinationId, x.blueprintId)).ToList();
+            if (uploadKeys.Count + deletionKeys.Count == 0) return;
+            List<string> rowKeys = rows.Select(x => x.key).ToList();
+            if (deletionRows.Count == 0)
+            {
+                QueuePublishSimulation(uploadKeys, deletionKeys, rowKeys);
+                return;
+            }
+
+            List<string> deletionNames = deletionRows.Select(row => row.name + " — " +
+                (row.deletion.reason == DeletionReason.Disabled ? "Disabled" : "Combination removed")).ToList();
+            PublishDeletionConfirmationWindow.ShowConfirmation(deletionNames, uploadKeys.Count, confirmed =>
+            {
+                if (confirmed && !DemoPipeline.HasWork(settings))
+                    QueuePublishSimulation(uploadKeys, deletionKeys, rowKeys);
+            });
+        }
+
+        void QueuePublishSimulation(List<string> uploadKeys, List<string> deletionKeys, List<string> rowKeys)
+        {
+            settings.runPlatformKeys = uploadKeys;
+            settings.runDeletionKeys = deletionKeys;
+            settings.runRowKeys = rowKeys;
+            settings.showRunResults = true;
+            var allowed = new HashSet<string>(settings.runPlatformKeys, StringComparer.Ordinal);
+            foreach (var combination in settings.combinations.Where(x => x.wasPresent && x.decision == CombinationDecision.Enabled))
+                DemoPipeline.Queue(settings, combination, true, false, allowed);
+            DemoPipeline.QueueDeletion(settings, settings.runDeletionKeys);
+            InjectPublishFailure(settings.runPlatformKeys, settings.runDeletionKeys);
+            FinishPublishSimulation(false);
+        }
+
+        void FinishPublishSimulation(bool retryOnly)
+        {
             if (settings.failNextSharedFailure && DemoPipeline.HasWork(settings))
             {
                 settings.failNextSharedFailure = false;
@@ -511,7 +746,7 @@ namespace UdonWorks.AvatarPresetUploader
             if (state.build == OperationStatus.Canceled || state.upload == OperationStatus.Canceled) return "Canceled";
             if (state.build == OperationStatus.Queued || state.upload == OperationStatus.Queued) return "Queued";
             if (state.build == OperationStatus.Built) return "Built";
-            return "Not started";
+            return "Waiting";
         }
 
         static string DeletionLabel(DeletionStatus status)
@@ -523,7 +758,7 @@ namespace UdonWorks.AvatarPresetUploader
                 case DeletionStatus.Verifying: return "Verifying deletion";
                 case DeletionStatus.Deleted: return "Deleted";
                 case DeletionStatus.DeleteFailed: return "Delete failed";
-                case DeletionStatus.Canceled: return "Canceled";
+                case DeletionStatus.Canceled: return "× Canceled";
                 default: return "Deletion selected";
             }
         }
@@ -591,12 +826,28 @@ namespace UdonWorks.AvatarPresetUploader
         void DrawPublishErrorPane(Rect pane)
         {
             GUI.Box(pane, GUIContent.none, EditorStyles.helpBox);
-            Rect content = new Rect(pane.x + 8f, pane.y + 4f, pane.width - 16f, pane.height - 8f);
+            Rect content = new Rect(pane.x + 8f, pane.y + 4f, Mathf.Max(1f, pane.width - 16f), Mathf.Max(1f, pane.height - 8f));
             Rect header = new Rect(content.x, content.y, content.width, 22f);
-            GUI.Label(new Rect(header.x, header.y, header.width * .52f, 20f), "Error details · SIMULATED", EditorStyles.boldLabel);
-            if (GUI.Button(new Rect(header.xMax - 180f, header.y, 70f, 20f), "Previous")) NavigatePublishError(-1);
-            if (GUI.Button(new Rect(header.xMax - 106f, header.y, 70f, 20f), "Next")) NavigatePublishError(1);
-            if (GUI.Button(new Rect(header.xMax - 30f, header.y, 24f, 20f), "Close", EditorStyles.miniButton))
+            var errors = BuildPublishErrors();
+            int currentIndex = FindCurrentPublishError(errors);
+            float closeWidth = 24f;
+            float navWidth = 50f;
+            float countWidth = 56f;
+            float right = header.xMax;
+            Rect closeRect = new Rect(right - closeWidth, header.y, closeWidth, 20f);
+            Rect nextRect = new Rect(closeRect.x - navWidth - 3f, header.y, navWidth, 20f);
+            Rect previousRect = new Rect(nextRect.x - navWidth - 3f, header.y, navWidth, 20f);
+            Rect countRect = new Rect(previousRect.x - countWidth - 4f, header.y + 2f, countWidth, 17f);
+            GUI.Label(new Rect(header.x, header.y + 1f, Mathf.Max(80f, countRect.x - header.x - 8f), 20f),
+                "Error details · SIMULATION", EditorStyles.boldLabel);
+            GUI.Label(countRect, errors.Count == 0 ? "0 / 0" : (currentIndex + 1) + " / " + errors.Count,
+                EditorStyles.miniLabel);
+            using (new EditorGUI.DisabledScope(!PublishMatrixProjection.CanNavigateErrors(errors.Count)))
+            {
+                if (GUI.Button(previousRect, new GUIContent("Previous", "Previous failed operation"))) NavigatePublishError(-1);
+                if (GUI.Button(nextRect, new GUIContent("Next", "Next failed operation"))) NavigatePublishError(1);
+            }
+            if (GUI.Button(closeRect, new GUIContent("×", "Close error details"), EditorStyles.miniButton))
             {
                 settings.errorCombinationId = "";
                 settings.errorBlueprintId = "";
@@ -605,64 +856,157 @@ namespace UdonWorks.AvatarPresetUploader
                 Save("Close simulated error details");
                 return;
             }
-            Rect body = new Rect(content.x, header.yMax + 2f, content.width, Mathf.Max(1f, content.yMax - header.yMax - 24f));
+
+            Rect body = new Rect(content.x, header.yMax + 2f, content.width,
+                Mathf.Max(1f, content.yMax - header.yMax - 2f));
+            float contentWidth = Mathf.Max(1f, body.width - 18f);
+            float measuredHeight = ErrorBodyHeight(contentWidth);
             errorDetailScroll = GUI.BeginScrollView(body, errorDetailScroll,
-                new Rect(0f, 0f, Mathf.Max(1f, body.width - 16f), ErrorBodyHeight()));
-            GUILayout.BeginArea(new Rect(0f, 0f, Mathf.Max(1f, body.width - 16f), ErrorBodyHeight()));
-            DrawPublishErrorBody(body.width - 16f);
-            GUILayout.EndArea();
+                new Rect(0f, 0f, contentWidth, Mathf.Max(body.height, measuredHeight)), false, false);
+            DrawPublishErrorBody(new Rect(0f, 0f, contentWidth, measuredHeight));
             GUI.EndScrollView();
         }
 
-        float ErrorBodyHeight()
+        sealed class PublishErrorDetails
         {
-            return 250f;
+            internal string title;
+            internal string platform;
+            internal string stage;
+            internal string attempt;
+            internal string message;
+            internal string targetName;
+            internal string rawLog;
+            internal GameObject target;
         }
 
-        void DrawPublishErrorBody(float width)
+        PublishErrorDetails GetPublishErrorDetails()
         {
-            var deletion = settings.errorIsDeletion ? settings.FindDeletion(settings.errorCombinationId, settings.errorBlueprintId) : null;
             if (settings.errorIsDeletion)
             {
-                GUILayout.Label((deletion?.historicalName ?? settings.errorCombinationId) + " · avatar-wide deletion", EditorStyles.boldLabel);
-                GUILayout.Label("Failed stage: Delete · attempt " + (deletion?.attemptId ?? "unavailable"), EditorStyles.miniLabel);
-                GUILayout.Label(deletion?.error ?? "Deletion details are unavailable.", EditorStyles.wordWrappedLabel, GUILayout.Width(width));
-                DrawRelatedTarget(null);
-                DrawRawLog(deletion?.rawLog ?? "");
+                var deletion = settings.FindDeletion(settings.errorCombinationId, settings.errorBlueprintId);
+                return new PublishErrorDetails
+                {
+                    title = deletion?.historicalName ?? settings.errorCombinationId,
+                    platform = "All platforms · avatar-wide deletion",
+                    stage = "Delete",
+                    attempt = deletion?.attemptId ?? "unavailable",
+                    message = deletion?.error ?? "Deletion details are unavailable.",
+                    targetName = "not identifiable in demo",
+                    rawLog = deletion?.rawLog ?? ""
+                };
             }
-            else
+
+            var state = settings.FindPlatform(settings.errorCombinationId, settings.errorPlatform);
+            var combination = settings.FindCombination(settings.errorCombinationId);
+            GameObject target = state == null ? null : AvatarPresetSettings.Resolve(state.errorTargetId);
+            return new PublishErrorDetails
             {
-                var state = settings.FindPlatform(settings.errorCombinationId, settings.errorPlatform);
-                var combination = settings.FindCombination(settings.errorCombinationId);
-                GUILayout.Label((settings.DisplayName(combination) ?? settings.errorCombinationId) + " · " + PlatformHeader(settings.errorPlatform), EditorStyles.boldLabel);
-                GUILayout.Label("Failed stage: " + (state != null && state.build == OperationStatus.BuildFailed ? "Build" : "Upload") +
-                    " · attempt " + (state?.attemptId ?? "unavailable"), EditorStyles.miniLabel);
-                GUILayout.Label(state?.error ?? "Operation details are unavailable.", EditorStyles.wordWrappedLabel, GUILayout.Width(width));
-                DrawRelatedTarget(state);
-                DrawRawLog(state?.rawLog ?? "");
-            }
-            GUILayout.Label("Retry queues only failed or unfinished operations in the confirmed run snapshot. Successful operations are not replayed.",
-                EditorStyles.wordWrappedMiniLabel, GUILayout.Width(width));
+                title = settings.DisplayName(combination) ?? settings.errorCombinationId,
+                platform = PlatformHeader(settings.errorPlatform),
+                stage = state != null && state.build == OperationStatus.BuildFailed ? "Build" : "Upload",
+                attempt = state?.attemptId ?? "unavailable",
+                message = state?.error ?? "Operation details are unavailable.",
+                targetName = target ? target.name : "not identifiable in demo",
+                rawLog = state?.rawLog ?? "",
+                target = target
+            };
         }
 
-        void DrawRelatedTarget(PlatformRecord state)
+        float ErrorBodyHeight(float width)
         {
-            string targetId = state == null ? "" : state.errorTargetId;
-            var related = AvatarPresetSettings.Resolve(targetId);
-            GUILayout.Label("Related target: " + (related ? related.name : "not identifiable in demo"), EditorStyles.miniLabel);
-            using (new EditorGUI.DisabledScope(!related))
-                if (GUILayout.Button("Select related source object", GUILayout.Width(190f))) Selection.activeGameObject = related;
+            PublishErrorDetails details = GetPublishErrorDetails();
+            float y = 0f;
+            y += ErrorLabelHeight(details.title + " · " + details.platform, EditorStyles.boldLabel, width) + 3f;
+            y += ErrorLabelHeight("Failed stage: " + details.stage + " · attempt " + details.attempt,
+                EditorStyles.wordWrappedMiniLabel, width) + 3f;
+            y += ErrorLabelHeight(details.message, EditorStyles.wordWrappedLabel, width) + 5f;
+            y += ErrorLabelHeight("Related target: " + details.targetName, EditorStyles.wordWrappedMiniLabel, width) + 2f;
+            if (details.target) y += 23f;
+            y += 22f;
+            if (showRawLog)
+            {
+                float logHeight = RawLogHeight(details.rawLog, width);
+                y += logHeight + 27f;
+            }
+            y += ErrorLabelHeight("Retry queues only failed or unfinished operations in the confirmed run snapshot. " +
+                "Successful operations are not replayed.", EditorStyles.wordWrappedMiniLabel, width) + 2f;
+            return Mathf.Max(1f, y + 4f);
         }
 
-        void DrawRawLog(string rawLog)
+        static float ErrorLabelHeight(string text, GUIStyle style, float width)
         {
-            bool wasShown = showRawLog;
-            showRawLog = EditorGUILayout.Foldout(wasShown, "Raw log", true);
-            if (wasShown)
+            return Mathf.Max(EditorGUIUtility.singleLineHeight, style.CalcHeight(new GUIContent(text ?? ""), Mathf.Max(1f, width)));
+        }
+
+        static float RawLogHeight(string rawLog, float width)
+        {
+            float textWidth = Mathf.Max(1f, width - 8f);
+            return Mathf.Max(52f, EditorStyles.wordWrappedLabel.CalcHeight(new GUIContent(rawLog ?? ""), textWidth) + 8f);
+        }
+
+        void DrawPublishErrorBody(Rect content)
+        {
+            PublishErrorDetails details = GetPublishErrorDetails();
+            float y = 0f;
+            DrawErrorLabel(content, ref y, details.title + " · " + details.platform, EditorStyles.boldLabel, 3f);
+            DrawErrorLabel(content, ref y, "Failed stage: " + details.stage + " · attempt " + details.attempt,
+                EditorStyles.wordWrappedMiniLabel, 3f);
+            DrawErrorLabel(content, ref y, details.message, EditorStyles.wordWrappedLabel, 5f);
+            DrawErrorLabel(content, ref y, "Related target: " + details.targetName, EditorStyles.wordWrappedMiniLabel, 2f);
+            if (details.target && GUI.Button(new Rect(content.x, y, Mathf.Min(220f, content.width), 21f),
+                "Select related source object"))
+                Selection.activeGameObject = details.target;
+            if (details.target) y += 23f;
+
+            Rect foldoutRect = new Rect(content.x, y, content.width, 20f);
+            showRawLog = EditorGUI.Foldout(foldoutRect, showRawLog, "Raw log", true);
+            y += 22f;
+            if (showRawLog)
             {
-                EditorGUILayout.TextArea(rawLog, GUILayout.MinHeight(36f));
-                if (GUILayout.Button("Copy raw log", GUILayout.Width(110f))) EditorGUIUtility.systemCopyBuffer = rawLog;
+                float logHeight = RawLogHeight(details.rawLog, content.width);
+                Rect logRect = new Rect(content.x, y, content.width, logHeight);
+                GUI.Box(logRect, GUIContent.none, EditorStyles.textArea);
+                EditorGUI.SelectableLabel(new Rect(logRect.x + 4f, logRect.y + 4f,
+                    Mathf.Max(1f, logRect.width - 8f), Mathf.Max(1f, logRect.height - 8f)),
+                    details.rawLog, EditorStyles.wordWrappedLabel);
+                y += logHeight + 3f;
+                if (GUI.Button(new Rect(content.x, y, 110f, 21f), "Copy raw log"))
+                    EditorGUIUtility.systemCopyBuffer = details.rawLog ?? "";
+                y += 24f;
             }
+            DrawErrorLabel(content, ref y,
+                "Retry queues only failed or unfinished operations in the confirmed run snapshot. Successful operations are not replayed.",
+                EditorStyles.wordWrappedMiniLabel, 2f);
+        }
+
+        static void DrawErrorLabel(Rect content, ref float y, string text, GUIStyle style, float spacing)
+        {
+            float height = ErrorLabelHeight(text, style, content.width);
+            GUI.Label(new Rect(content.x, y, content.width, height), text ?? "", style);
+            y += height + spacing;
+        }
+
+        List<(bool deletion, string combinationId, UploadPlatform platform, string blueprintId)> BuildPublishErrors()
+        {
+            var errors = new List<(bool deletion, string combinationId, UploadPlatform platform, string blueprintId)>();
+            var rows = settings.showRunResults ? PublishMatrixProjection.BuildRunRows(settings) : PublishMatrixProjection.BuildSelectionRows(settings);
+            foreach (var row in rows)
+            {
+                if (row.isDeletion && row.deletion.status == DeletionStatus.DeleteFailed)
+                    errors.Add((true, row.combinationId, UploadPlatform.Windows, row.blueprintId));
+                else if (!row.isDeletion)
+                    foreach (var state in row.platforms.Where(x => x != null &&
+                        (x.build == OperationStatus.BuildFailed || x.upload == OperationStatus.UploadFailed)))
+                        errors.Add((false, state.combinationId, state.platform, row.blueprintId));
+            }
+            return errors;
+        }
+
+        int FindCurrentPublishError(List<(bool deletion, string combinationId, UploadPlatform platform, string blueprintId)> errors)
+        {
+            return errors.FindIndex(x => PublishMatrixProjection.SameErrorIdentity(x.deletion, x.combinationId,
+                x.platform, x.blueprintId, settings.errorIsDeletion, settings.errorCombinationId,
+                settings.errorPlatform, settings.errorBlueprintId));
         }
 
         float ClampErrorPaneHeight(float availableHeight)
@@ -705,26 +1049,17 @@ namespace UdonWorks.AvatarPresetUploader
         }
 
         bool IsCurrentUploadError(PublishMatrixRow row, UploadPlatform platform) =>
-            !settings.errorIsDeletion && settings.errorCombinationId == row.combinationId && settings.errorPlatform == platform;
+            !settings.errorIsDeletion && settings.errorCombinationId == row.combinationId &&
+            settings.errorBlueprintId == row.blueprintId && settings.errorPlatform == platform;
 
         bool IsCurrentDeletionError(DeletionRecord deletion) =>
             settings.errorIsDeletion && settings.errorCombinationId == deletion.combinationId && settings.errorBlueprintId == deletion.blueprintId;
 
         void NavigatePublishError(int direction)
         {
-            var errors = new List<(bool deletion, string combinationId, UploadPlatform platform, string blueprintId)>();
-            var rows = settings.showRunResults ? PublishMatrixProjection.BuildRunRows(settings) : PublishMatrixProjection.BuildSelectionRows(settings);
-            foreach (var row in rows)
-            {
-                if (row.isDeletion && row.deletion.status == DeletionStatus.DeleteFailed)
-                    errors.Add((true, row.combinationId, UploadPlatform.Windows, row.blueprintId));
-                else if (!row.isDeletion)
-                    foreach (var state in row.platforms.Where(x => x != null && (x.build == OperationStatus.BuildFailed || x.upload == OperationStatus.UploadFailed)))
-                        errors.Add((false, state.combinationId, state.platform, row.blueprintId));
-            }
+            var errors = BuildPublishErrors();
             if (errors.Count == 0) return;
-            int at = errors.FindIndex(x => x.deletion == settings.errorIsDeletion && x.combinationId == settings.errorCombinationId &&
-                (x.deletion || x.platform == settings.errorPlatform));
+            int at = FindCurrentPublishError(errors);
             int next = PublishMatrixProjection.NextErrorIndex(at, direction, errors.Count);
             settings.errorIsDeletion = errors[next].deletion;
             settings.errorCombinationId = errors[next].combinationId;
@@ -739,7 +1074,7 @@ namespace UdonWorks.AvatarPresetUploader
         {
             return settings.errorIsDeletion
                 ? row.isDeletion && row.combinationId == settings.errorCombinationId && row.blueprintId == settings.errorBlueprintId
-                : !row.isDeletion && row.combinationId == settings.errorCombinationId &&
+                : !row.isDeletion && row.combinationId == settings.errorCombinationId && row.blueprintId == settings.errorBlueprintId &&
                     row.platforms.Any(x => x != null && x.platform == settings.errorPlatform);
         }
     }
@@ -748,23 +1083,38 @@ namespace UdonWorks.AvatarPresetUploader
     {
         readonly string combinationId;
         readonly string blueprintId;
+        readonly float width;
 
-        internal PublishIdsPopup(string combinationId, string blueprintId)
+        internal PublishIdsPopup(string combinationId, string blueprintId, float width)
         {
             this.combinationId = combinationId ?? "";
             this.blueprintId = blueprintId ?? "";
+            this.width = width;
         }
 
-        public override Vector2 GetWindowSize() => new Vector2(360f, 110f);
+        internal static float WidthForAvailable(float availableWidth) => Mathf.Clamp(availableWidth - 32f, 240f, 360f);
+
+        public override Vector2 GetWindowSize() => new Vector2(width, 166f);
 
         public override void OnGUI(Rect rect)
         {
-            GUILayout.Label("Identity · SIMULATED", EditorStyles.boldLabel);
-            GUILayout.Label("Combination ID", EditorStyles.miniLabel);
-            EditorGUILayout.SelectableLabel(combinationId, EditorStyles.textField, GUILayout.Height(19f));
-            GUILayout.Label("Blueprint ID", EditorStyles.miniLabel);
-            EditorGUILayout.SelectableLabel(string.IsNullOrEmpty(blueprintId) ? "Not assigned" : blueprintId,
-                EditorStyles.textField, GUILayout.Height(19f));
+            float width = Mathf.Max(1f, rect.width - 8f);
+            GUILayout.Label("Identity · SIMULATION", EditorStyles.boldLabel);
+            DrawId("Combination ID", combinationId, width);
+            DrawId("Blueprint ID", string.IsNullOrEmpty(blueprintId) ? "Not assigned" : blueprintId, width);
+        }
+
+        static void DrawId(string label, string value, float width)
+        {
+            EditorGUILayout.LabelField(label, EditorStyles.miniLabel);
+            EditorGUILayout.BeginHorizontal();
+            float copyWidth = 48f;
+            float textWidth = Mathf.Max(1f, width - copyWidth - 6f);
+            float textHeight = Mathf.Max(20f, EditorStyles.wordWrappedLabel.CalcHeight(new GUIContent(value), textWidth));
+            EditorGUILayout.SelectableLabel(value, EditorStyles.wordWrappedLabel, GUILayout.Width(textWidth), GUILayout.Height(textHeight));
+            if (GUILayout.Button("Copy", EditorStyles.miniButton, GUILayout.Width(copyWidth), GUILayout.Height(20f)))
+                EditorGUIUtility.systemCopyBuffer = value;
+            EditorGUILayout.EndHorizontal();
         }
     }
 }

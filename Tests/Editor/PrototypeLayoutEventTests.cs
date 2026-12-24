@@ -93,11 +93,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 }
                 else
                 {
-                    PrototypeLayout.DrawPublishFrame(54f,
+                    PrototypeLayout.DrawPublishFrame(
                         () =>
                         {
                             publishHeaderDraws++;
                             GUILayout.Label("Build & Publish", EditorStyles.boldLabel);
+                            if (hasPending)
+                                GUILayout.Label("Pending combinations remain visible in a separate warning area with Review navigation.",
+                                    EditorStyles.wordWrappedMiniLabel);
                             if (Event.current.type == EventType.Repaint) publishHeaderRect = GUILayoutUtility.GetLastRect();
                         },
                         () => PrototypeLayout.DrawPublishViewport(tableRect =>
@@ -357,6 +360,27 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var scrollbar = new GUIStyle { fixedWidth = 19f, margin = new RectOffset(1, 2, 0, 0) };
             Assert.That(PrototypeLayout.ScrollbarGutter(scrollbar, 16f), Is.EqualTo(22f));
             Assert.That(PrototypeLayout.ScrollbarGutter(null, 16f), Is.EqualTo(16f));
+        }
+
+        [TestCase(620f)]
+        [TestCase(750f)]
+        [TestCase(1200f)]
+        public void PublishColumnsStayInsideTheMatrixAtNarrowAndNormalWidths(float windowWidth)
+        {
+            float contentWidth = PrototypeLayout.CombinationViewportContentWidth(windowWidth - 20f, 16f);
+            float nameWidth = PrototypeLayout.PublishNameColumnWidth(contentWidth);
+            float platformWidth = PrototypeLayout.PublishPlatformColumnWidth(contentWidth, nameWidth);
+            float platformStart = nameWidth + 58f;
+
+            Assert.That(nameWidth, Is.GreaterThan(0f));
+            Assert.That(platformWidth, Is.GreaterThanOrEqualTo(32f));
+            Assert.That(platformStart + platformWidth * 3f + 3f, Is.LessThanOrEqualTo(contentWidth + .01f),
+                "Avatar, identity, and all platform columns must not overlap or clip at the supported widths.");
+            float popupWidth = PublishIdsPopup.WidthForAvailable(windowWidth);
+            float popupX = PrototypeLayout.ClampPublishPopupX(windowWidth - 24f, 0f, windowWidth, popupWidth);
+            Assert.That(popupX, Is.GreaterThanOrEqualTo(8f));
+            Assert.That(popupX + popupWidth, Is.LessThanOrEqualTo(windowWidth - 8f),
+                "The full ID popup stays inside the Build & Publish editor window near its right edge.");
         }
 
         [Test]
@@ -640,6 +664,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(window.publishFooterRect.width, Is.GreaterThan(0f));
                 Assert.That(window.publishFooterRect.height, Is.GreaterThan(0f));
                 Assert.That(window.publishFooterRect.yMax, Is.LessThanOrEqualTo(window.position.height + 1f));
+
+                window.QueueState(2, true, true, false);
+                window.position = new Rect(80f, 80f, 620f, 440f);
+                window.Repaint();
+                yield return WaitForState(window, 2, true, true, false);
+                Assert.That(window.contentRect.y, Is.GreaterThan(window.publishHeaderRect.yMax),
+                    "A wrapped warning expands the measured header before the matrix viewport.");
+                Assert.That(window.contentRect.yMax, Is.LessThanOrEqualTo(window.publishFooterRect.y + 1f),
+                    "The table stays between the measured header and footer at narrow width.");
             }
             finally
             {
