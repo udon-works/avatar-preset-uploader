@@ -24,6 +24,7 @@ namespace UdonWorks.AvatarPresetUploader
 
         internal MultiColumnHeader Header => multiColumnHeader;
         internal int RowCount => rows.Count;
+        internal bool ColumnReorderingEnabled => ((PublishMatrixHeader)multiColumnHeader).ColumnReorderingEnabled;
 
         internal PublishMatrixTreeView(TreeViewState state,
             Func<int, PublishSelectionAggregate> getHeaderSelection,
@@ -260,6 +261,7 @@ namespace UdonWorks.AvatarPresetUploader
             readonly Action<int, bool> setSelection;
             bool selectionVisible;
             bool hasRows;
+            internal bool ColumnReorderingEnabled => allowDraggingColumnsToReorder;
 
             internal PublishMatrixHeader(MultiColumnHeaderState state,
                 Func<int, PublishSelectionAggregate> getSelection,

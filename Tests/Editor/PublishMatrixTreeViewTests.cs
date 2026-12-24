@@ -86,7 +86,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                     window.Repaint();
                     yield return null;
 
-                    Assert.That(window.tree.Header.allowDraggingColumnsToReorder, Is.False,
+                    Assert.That(window.tree.ColumnReorderingEnabled, Is.False,
                         "The native header must keep the fixed platform column order.");
                     Assert.That(window.tree.Header.canSort, Is.False,
                         "The matrix header does not sort the platform columns.");
