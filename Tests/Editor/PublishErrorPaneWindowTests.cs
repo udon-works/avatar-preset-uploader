@@ -198,6 +198,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(window.PublishErrorCloseRectForTests.xMax, Is.LessThanOrEqualTo(pane.xMax + 1f));
             Assert.That(window.PublishErrorScrollRectForTests.width, Is.GreaterThan(0f));
             Assert.That(window.PublishErrorScrollRectForTests.height, Is.GreaterThan(0f));
+            Assert.That(window.PublishErrorScrollRectForTests.xMin, Is.GreaterThanOrEqualTo(pane.xMin - 1f));
+            Assert.That(window.PublishErrorScrollRectForTests.xMax, Is.LessThanOrEqualTo(pane.xMax + 1f));
+            Assert.That(window.PublishErrorScrollRectForTests.yMin, Is.GreaterThanOrEqualTo(pane.yMin - 1f));
+            Assert.That(window.PublishErrorScrollRectForTests.yMax, Is.LessThanOrEqualTo(pane.yMax + 1f));
             Assert.That(window.PublishErrorTitleRectForTests.height, Is.GreaterThan(0f));
             Assert.That(window.PublishErrorTitleRectForTests.yMin, Is.GreaterThanOrEqualTo(window.PublishErrorScrollRectForTests.yMin - 1f));
             Assert.That(window.PublishErrorStageRectForTests.height, Is.GreaterThan(0f));

@@ -950,11 +950,12 @@ namespace UdonWorks.AvatarPresetUploader
 
             errorDetailScroll = EditorGUILayout.BeginScrollView(errorDetailScroll,
                 GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            DrawPublishErrorBody();
+            EditorGUILayout.EndScrollView();
+            // The scroll view is a layout group; its allocated rect is available from the parent after it closes.
             if (Event.current.type == EventType.Repaint)
                 PublishErrorScrollRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
                     publishTableOrigin.position + pane.position);
-            DrawPublishErrorBody();
-            EditorGUILayout.EndScrollView();
             EditorGUILayout.EndVertical();
             GUILayout.EndArea();
         }
