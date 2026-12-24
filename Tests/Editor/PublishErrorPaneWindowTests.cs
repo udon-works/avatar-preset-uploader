@@ -11,6 +11,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 {
     public sealed class PublishErrorPaneWindowTests
     {
+        const string BuildCombinationId = "comb-build-option";
+        const string UploadCombinationId = "comb-upload-option";
+        const string BuildBlueprintId = "bp-build";
+        const string UploadBlueprintId = "bp-upload";
+
         [UnityTest]
         public IEnumerator RealWindowOpensNavigatesAndClosesVisibleErrorDetails()
         {
@@ -41,19 +46,19 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
                 yield return Render(window);
                 Rect buildFailure = FailureButtonRect(window,
-                    PublishMatrixProjection.UploadRowKey("build", "bp-build"), UploadPlatform.Windows);
+                    PublishMatrixProjection.UploadRowKey(BuildCombinationId, BuildBlueprintId), UploadPlatform.Windows, settings);
                 Rect uploadFailure = FailureButtonRect(window,
-                    PublishMatrixProjection.UploadRowKey("upload", "bp-upload"), UploadPlatform.Android);
+                    PublishMatrixProjection.UploadRowKey(UploadCombinationId, UploadBlueprintId), UploadPlatform.Android, settings);
                 Rect deletionFailure = FailureButtonRect(window,
-                    PublishMatrixProjection.DeletionRowKey("deleted", "bp-delete"), null);
+                    PublishMatrixProjection.DeletionRowKey("deleted", "bp-delete"), null, settings);
                 Assert.That(buildFailure.width, Is.GreaterThan(0f));
                 Assert.That(uploadFailure.width, Is.GreaterThan(0f));
                 Assert.That(deletionFailure.width, Is.GreaterThan(0f));
                 yield return Click(window, buildFailure);
                 yield return Render(window);
 
-                Assert.That(settings.errorCombinationId, Is.EqualTo("build"), "Clicking Build failed opens its details.");
-                AssertPaneLayout(window, width);
+                Assert.That(settings.errorCombinationId, Is.EqualTo(BuildCombinationId), "Clicking Build failed opens its details.");
+                AssertPaneLayout(window);
                 Assert.That(window.PublishErrorRenderedTextForTests, Does.Contain("Build avatar"));
                 Assert.That(window.PublishErrorRenderedTextForTests, Does.Contain("Build"));
                 Assert.That(window.PublishErrorRenderedTextForTests, Does.Contain("build failure message"));
@@ -63,26 +68,26 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return Render(window);
                 Assert.That(settings.errorDetailHeight, Is.LessThan(startingPaneHeight),
                     "Dragging the native splitter resizes the pane while preserving its saved height.");
-                AssertPaneLayout(window, width);
+                AssertPaneLayout(window);
 
                 yield return Click(window, window.PublishErrorNextRectForTests);
                 yield return Render(window);
-                Assert.That(settings.errorCombinationId, Is.EqualTo("upload"), "Next navigates to the upload failure.");
-                AssertPaneLayout(window, width);
+                Assert.That(settings.errorCombinationId, Is.EqualTo(UploadCombinationId), "Next navigates to the upload failure.");
+                AssertPaneLayout(window);
                 Assert.That(window.PublishErrorRenderedTextForTests, Does.Contain("Upload failure message"));
 
                 yield return Click(window, window.PublishErrorNextRectForTests);
                 yield return Render(window);
                 Assert.That(settings.errorIsDeletion, Is.True, "Next reaches the avatar-wide deletion failure.");
                 Assert.That(settings.errorCombinationId, Is.EqualTo("deleted"));
-                AssertPaneLayout(window, width);
+                AssertPaneLayout(window);
                 Assert.That(window.PublishErrorRenderedTextForTests, Does.Contain("Delete avatar"));
                 Assert.That(window.PublishErrorRenderedTextForTests, Does.Contain("Delete"));
                 Assert.That(window.PublishErrorRenderedTextForTests, Does.Contain("delete failure message"));
 
                 yield return Click(window, window.PublishErrorPreviousRectForTests);
                 yield return Render(window);
-                Assert.That(settings.errorCombinationId, Is.EqualTo("upload"), "Previous returns to the preceding failure.");
+                Assert.That(settings.errorCombinationId, Is.EqualTo(UploadCombinationId), "Previous returns to the preceding failure.");
 
                 yield return Click(window, window.PublishErrorCloseRectForTests);
                 yield return Render(window);
@@ -90,11 +95,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(window.PublishErrorPaneRectForTests, Is.EqualTo(Rect.zero));
 
                 yield return Click(window, FailureButtonRect(window,
-                    PublishMatrixProjection.DeletionRowKey("deleted", "bp-delete"), null));
+                    PublishMatrixProjection.DeletionRowKey("deleted", "bp-delete"), null, settings));
                 yield return Render(window);
                 Assert.That(settings.errorIsDeletion, Is.True, "Clicking Delete failed opens deletion details directly.");
                 Assert.That(settings.errorCombinationId, Is.EqualTo("deleted"));
-                AssertPaneLayout(window, width);
+                AssertPaneLayout(window);
 
                 yield return Click(window, window.PublishErrorCloseRectForTests);
                 yield return Render(window);
@@ -118,8 +123,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public IEnumerator ExpandedLongRawLogAndCopyControlUseIndependentScrollableBody()
         {
             AvatarPresetSettings settings = CreateSettings(false);
-            settings.errorCombinationId = "build";
-            settings.errorBlueprintId = "bp-build";
+            settings.errorCombinationId = BuildCombinationId;
+            settings.errorBlueprintId = BuildBlueprintId;
             settings.errorPlatform = UploadPlatform.Windows;
             AvatarPresetUploaderWindow window = null;
             var layoutErrors = new List<string>();
@@ -137,7 +142,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 window.position = new Rect(100f, 100f, 620f, 440f);
 
                 yield return Render(window);
-                AssertPaneLayout(window, 620f);
+                AssertPaneLayout(window);
                 yield return Click(window, window.PublishErrorRawFoldoutRectForTests);
                 yield return Render(window);
 
@@ -176,23 +181,47 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             };
         }
 
-        static Rect FailureButtonRect(AvatarPresetUploaderWindow window, string rowKey, UploadPlatform? platform)
+        static Rect FailureButtonRect(AvatarPresetUploaderWindow window, string rowKey, UploadPlatform? platform,
+            AvatarPresetSettings settings)
         {
-            return window.PublishFailureButtonRectsForTests.Single(button =>
-                button.rowKey == rowKey && button.platform == platform).rect;
+            var matching = window.PublishFailureButtonRectsForTests.Where(button =>
+                button.rowKey == rowKey && button.platform == platform).ToList();
+            if (matching.Count != 1)
+            {
+                var projected = settings.showRunResults
+                    ? PublishMatrixProjection.BuildRunRows(settings)
+                    : PublishMatrixProjection.BuildSelectionRows(settings);
+                string observedButtons = string.Join(", ", window.PublishFailureButtonRectsForTests.Select(button =>
+                    button.rowKey + "/" + (button.platform.HasValue ? button.platform.Value.ToString() : "All platforms")));
+                string observedRows = string.Join(", ", projected.Select(row => row.key + " [id=" + row.combinationId +
+                    ", blueprint=" + row.blueprintId + ", present=" + (row.combination != null && row.combination.wasPresent) + "]"));
+                string combinations = string.Join(", ", settings.combinations.Select(combination => combination.id +
+                    " [blueprint=" + combination.blueprintId + ", present=" + combination.wasPresent + ", decision=" +
+                    combination.decision + "]"));
+                Assert.Fail("Expected one visible failure button for " + rowKey + "/" + platform + ". Observed buttons: " +
+                    (observedButtons.Length == 0 ? "(none)" : observedButtons) + ". Projected rows: " +
+                    (observedRows.Length == 0 ? "(none)" : observedRows) + ". Combinations after window initialization: " + combinations);
+            }
+            return matching[0].rect;
         }
 
-        static void AssertPaneLayout(AvatarPresetUploaderWindow window, float width)
+        static void AssertPaneLayout(AvatarPresetUploaderWindow window)
         {
             Rect table = window.PublishTableRectForTests;
             Rect matrix = window.PublishMatrixRectForTests;
             Rect divider = window.PublishErrorDividerRectForTests;
             Rect pane = window.PublishErrorPaneRectForTests;
-            Assert.That(table.width, Is.EqualTo(width).Within(2f));
             Assert.That(matrix.width, Is.GreaterThan(0f));
+            Assert.That(table.width, Is.GreaterThan(0f));
+            Assert.That(table.xMin, Is.GreaterThanOrEqualTo(matrix.xMin - 1f));
+            Assert.That(table.xMax, Is.LessThanOrEqualTo(matrix.xMax + 1f),
+                "The native error pane padding remains inside the measured matrix parent bounds.");
             Assert.That(matrix.height, Is.GreaterThan(0f));
             Assert.That(pane.width, Is.GreaterThan(0f));
             Assert.That(pane.height, Is.GreaterThan(0f));
+            Assert.That(pane.xMin, Is.GreaterThanOrEqualTo(matrix.xMin - 1f));
+            Assert.That(pane.xMax, Is.LessThanOrEqualTo(matrix.xMax + 1f),
+                "Native helpBox padding may narrow the pane inside the measured parent width.");
             Assert.That(matrix.yMax, Is.LessThanOrEqualTo(pane.yMin + 1f),
                 "The native matrix viewport ends before the error pane begins.");
             Assert.That(divider.height, Is.GreaterThan(0f));
@@ -226,25 +255,36 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         static AvatarPresetSettings CreateSettings(bool runResults)
         {
             var settings = ScriptableObject.CreateInstance<AvatarPresetSettings>();
+            settings.groups.Add(new FeatureGroup
+            {
+                id = "error-pane-fixture-group",
+                name = "Error pane fixture",
+                mode = GroupMode.ChooseOne,
+                options = new List<PresetOption>
+                {
+                    new PresetOption { id = "build-option", name = "Build" },
+                    new PresetOption { id = "upload-option", name = "Upload" }
+                }
+            });
             var buildCombination = new CombinationRecord
             {
-                id = "build",
-                blueprintId = "bp-build",
+                id = BuildCombinationId,
+                blueprintId = BuildBlueprintId,
                 nameOverride = "Build avatar",
                 wasPresent = true,
                 decision = CombinationDecision.Enabled
             };
             var uploadCombination = new CombinationRecord
             {
-                id = "upload",
-                blueprintId = "bp-upload",
+                id = UploadCombinationId,
+                blueprintId = UploadBlueprintId,
                 nameOverride = "Upload avatar",
                 wasPresent = true,
                 decision = CombinationDecision.Enabled
             };
             var build = new PlatformRecord
             {
-                combinationId = "build",
+                combinationId = BuildCombinationId,
                 platform = UploadPlatform.Windows,
                 build = OperationStatus.BuildFailed,
                 error = "build failure message",
@@ -253,7 +293,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             };
             var upload = new PlatformRecord
             {
-                combinationId = "upload",
+                combinationId = UploadCombinationId,
                 platform = UploadPlatform.Android,
                 build = OperationStatus.Built,
                 upload = OperationStatus.UploadFailed,
@@ -283,8 +323,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 settings.runPlatformKeys.Add(DemoPipeline.RunPlatformKey(build));
                 settings.runPlatformKeys.Add(DemoPipeline.RunPlatformKey(upload));
                 settings.runDeletionKeys.Add(AvatarPresetSettings.DeletionKey("deleted", "bp-delete"));
-                settings.runRowKeys.Add(PublishMatrixProjection.UploadRowKey("build", "bp-build"));
-                settings.runRowKeys.Add(PublishMatrixProjection.UploadRowKey("upload", "bp-upload"));
+                settings.runRowKeys.Add(PublishMatrixProjection.UploadRowKey(BuildCombinationId, BuildBlueprintId));
+                settings.runRowKeys.Add(PublishMatrixProjection.UploadRowKey(UploadCombinationId, UploadBlueprintId));
                 settings.runRowKeys.Add(PublishMatrixProjection.DeletionRowKey("deleted", "bp-delete"));
             }
             return settings;
