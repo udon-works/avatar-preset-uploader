@@ -40,9 +40,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 window.position = new Rect(100f, 100f, width, height);
 
                 yield return Render(window);
-                Assert.That(window.PublishFailureButtonRectsForTests, Is.Not.Empty,
-                    "The real matrix must expose a clickable failure status before the pane is opened.");
-                yield return Click(window, window.PublishFailureButtonRectsForTests[0]);
+                Rect buildFailure = FailureButtonRect(window,
+                    PublishMatrixProjection.UploadRowKey("build", "bp-build"), UploadPlatform.Windows);
+                Rect uploadFailure = FailureButtonRect(window,
+                    PublishMatrixProjection.UploadRowKey("upload", "bp-upload"), UploadPlatform.Android);
+                Rect deletionFailure = FailureButtonRect(window,
+                    PublishMatrixProjection.DeletionRowKey("deleted", "bp-delete"), null);
+                Assert.That(buildFailure.width, Is.GreaterThan(0f));
+                Assert.That(uploadFailure.width, Is.GreaterThan(0f));
+                Assert.That(deletionFailure.width, Is.GreaterThan(0f));
+                yield return Click(window, buildFailure);
                 yield return Render(window);
 
                 Assert.That(settings.errorCombinationId, Is.EqualTo("build"), "Clicking Build failed opens its details.");
@@ -82,9 +89,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(settings.errorCombinationId, Is.Empty, "Close clears the selected error and closes the pane.");
                 Assert.That(window.PublishErrorPaneRectForTests, Is.EqualTo(Rect.zero));
 
-                Assert.That(window.PublishFailureButtonRectsForTests.Count, Is.GreaterThanOrEqualTo(3),
-                    "Build, upload, and deletion failures each keep an actionable matrix indicator.");
-                yield return Click(window, window.PublishFailureButtonRectsForTests[window.PublishFailureButtonRectsForTests.Count - 1]);
+                yield return Click(window, FailureButtonRect(window,
+                    PublishMatrixProjection.DeletionRowKey("deleted", "bp-delete"), null));
                 yield return Render(window);
                 Assert.That(settings.errorIsDeletion, Is.True, "Clicking Delete failed opens deletion details directly.");
                 Assert.That(settings.errorCombinationId, Is.EqualTo("deleted"));
@@ -168,6 +174,12 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                     condition.IndexOf("EndLayoutGroup", StringComparison.OrdinalIgnoreCase) >= 0)
                     errors.Add(condition);
             };
+        }
+
+        static Rect FailureButtonRect(AvatarPresetUploaderWindow window, string rowKey, UploadPlatform? platform)
+        {
+            return window.PublishFailureButtonRectsForTests.Single(button =>
+                button.rowKey == rowKey && button.platform == platform).rect;
         }
 
         static void AssertPaneLayout(AvatarPresetUploaderWindow window, float width)

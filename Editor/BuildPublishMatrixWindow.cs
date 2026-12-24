@@ -18,10 +18,8 @@ namespace UdonWorks.AvatarPresetUploader
         TreeViewState publishTreeState = new TreeViewState();
         PublishMatrixTreeView publishTree;
         List<PublishMatrixRow> activePublishRows = new List<PublishMatrixRow>();
-        Rect lastPublishTableRect;
-        Rect publishTableOrigin;
         Rect activePublishMatrixRect;
-        Vector2 activePublishPaneOrigin;
+        Vector2 publishGuiScreenOrigin;
         internal Rect PublishTableRectForTests { get; private set; }
         internal Rect PublishMatrixRectForTests { get; private set; }
         internal Rect PublishErrorDividerRectForTests { get; private set; }
@@ -40,7 +38,8 @@ namespace UdonWorks.AvatarPresetUploader
         internal Rect PublishErrorCopyRectForTests { get; private set; }
         internal Rect PublishErrorRetryRectForTests { get; private set; }
         internal string PublishErrorRenderedTextForTests { get; private set; }
-        internal readonly List<Rect> PublishFailureButtonRectsForTests = new List<Rect>();
+        internal readonly List<(string rowKey, UploadPlatform? platform, Rect rect)> PublishFailureButtonRectsForTests =
+            new List<(string rowKey, UploadPlatform? platform, Rect rect)>();
 
         void DrawPublish()
         {
@@ -191,13 +190,11 @@ namespace UdonWorks.AvatarPresetUploader
 
         void DrawPublishTable(List<PublishMatrixRow> rows)
         {
-            Rect area = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             bool showError = !string.IsNullOrEmpty(settings.errorCombinationId);
-            bool areaAllocated = area.width > 0f && area.height > 0f;
-            if (areaAllocated) lastPublishTableRect = area;
             if (Event.current.type == EventType.Repaint)
             {
-                PublishTableRectForTests = area;
+                publishGuiScreenOrigin = GUIUtility.GUIToScreenPoint(Vector2.zero);
+                PublishTableRectForTests = Rect.zero;
                 PublishMatrixRectForTests = Rect.zero;
                 PublishErrorDividerRectForTests = Rect.zero;
                 PublishErrorPaneRectForTests = Rect.zero;
@@ -218,55 +215,32 @@ namespace UdonWorks.AvatarPresetUploader
                 PublishFailureButtonRectsForTests.Clear();
             }
 
-            if (!showError)
-            {
-                if (!areaAllocated) return;
-                publishTableOrigin = area;
-                activePublishMatrixRect = Rect.zero;
-                DrawPublishMatrix(area, rows);
-                if (Event.current.type == EventType.Repaint)
-                    PublishMatrixRectForTests = area;
-                return;
-            }
-
-            // Keep the pane's GUILayout groups in the Layout pass that first observes an opened error.
-            if (!areaAllocated)
-                area = lastPublishTableRect.width > 0f && lastPublishTableRect.height > 0f
-                    ? lastPublishTableRect
-                    : new Rect(0f, 0f, Mathf.Max(1f, position.width), Mathf.Max(1f, position.height));
-
-            publishTableOrigin = area;
-            GUILayout.BeginArea(area);
-            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            Rect matrixArea = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            Rect matrixArea = GUILayoutUtility.GetRect(0f, showError ? 96f : 0f,
+                GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
             activePublishMatrixRect = matrixArea;
             DrawPublishMatrix(matrixArea, rows);
             if (Event.current.type == EventType.Repaint)
-                PublishMatrixRectForTests = TranslatePublishRect(matrixArea, publishTableOrigin.position);
+                PublishMatrixRectForTests = matrixArea;
 
             if (showError)
             {
-                float visiblePaneHeight = ClampErrorPaneHeight(area.height);
+                // Reserve wrapped header/footer space before clamping the pane; the matrix keeps 96 px minimum.
+                float frameReserve = EditorGUIUtility.singleLineHeight * 7f +
+                    EditorGUIUtility.standardVerticalSpacing * 10f;
+                float visiblePaneHeight = ClampErrorPaneHeight(Mathf.Max(0f, position.height - frameReserve));
                 Rect separator = GUILayoutUtility.GetRect(0f, PublishPaneDividerHeight, GUILayout.ExpandWidth(true),
                     GUILayout.Height(PublishPaneDividerHeight));
                 if (Event.current.type == EventType.Repaint)
-                    PublishErrorDividerRectForTests = TranslatePublishRect(separator, publishTableOrigin.position);
-                HandleErrorPaneResize(separator, new Rect(0f, 0f, area.width, area.height));
+                    PublishErrorDividerRectForTests = separator;
+                HandleErrorPaneResize(separator, new Rect(matrixArea.x, matrixArea.y, matrixArea.width,
+                    matrixArea.height + separator.height + visiblePaneHeight));
                 EditorGUI.DrawRect(separator, EditorGUIUtility.isProSkin ? new Color(.30f, .30f, .30f) : new Color(.60f, .60f, .60f));
-                Rect pane = GUILayoutUtility.GetRect(0f, visiblePaneHeight, GUILayout.ExpandWidth(true),
-                    GUILayout.Height(visiblePaneHeight));
-                if (Event.current.type == EventType.Repaint)
-                    PublishErrorPaneRectForTests = TranslatePublishRect(pane, publishTableOrigin.position);
-                DrawPublishErrorPane(pane);
+                DrawPublishErrorPane(visiblePaneHeight);
             }
-            EditorGUILayout.EndVertical();
-            GUILayout.EndArea();
-        }
-
-        static Rect TranslatePublishRect(Rect rect, Vector2 origin)
-        {
-            rect.position += origin;
-            return rect;
+            else if (Event.current.type == EventType.Repaint)
+            {
+                PublishTableRectForTests = PublishMatrixRectForTests;
+            }
         }
 
         void DrawPublishMatrix(Rect area, List<PublishMatrixRow> rows)
@@ -435,7 +409,8 @@ namespace UdonWorks.AvatarPresetUploader
                     FreshnessLabel(DemoPipeline.Freshness(state)), EditorStyles.miniLabel);
                 if (failed)
                     DrawFailureButton(new Rect(x, top + line + gap, width, line), "! Previous failure",
-                        "Open failure details. " + state.error, () => OpenUploadError(row, state.platform));
+                        "Open failure details. " + state.error, row.key, state.platform,
+                        () => OpenUploadError(row, state.platform));
                 return;
             }
 
@@ -448,14 +423,16 @@ namespace UdonWorks.AvatarPresetUploader
                 GUI.color = previous;
                 if (failed)
                     DrawFailureButton(new Rect(x, top + line + gap, width, line), "! Previous failure",
-                        "Open failure details. " + state.error, () => OpenUploadError(row, state.platform));
+                        "Open failure details. " + state.error, row.key, state.platform,
+                        () => OpenUploadError(row, state.platform));
                 return;
             }
 
             bool succeeded = state.upload == OperationStatus.Uploaded;
             if (failed)
                 DrawFailureButton(new Rect(x, top, width, line), "! " + OperationLabel(state),
-                    "Open failure details. " + state.error, () => OpenUploadError(row, state.platform));
+                    "Open failure details. " + state.error, row.key, state.platform,
+                    () => OpenUploadError(row, state.platform));
             else
                 DrawPublishStatus(new Rect(x, top, width, line),
                     succeeded ? "✓ Uploaded" : IsCanceled(state) ? "× Canceled" : OperationLabel(state),
@@ -498,7 +475,8 @@ namespace UdonWorks.AvatarPresetUploader
                     deletion.selected ? "Selected" : "Not selected", EditorStyles.miniLabel);
                 if (deletion.status == DeletionStatus.DeleteFailed)
                     DrawFailureButton(new Rect(x, top + (line + gap) * 2f, width, line), "! Delete failed",
-                        "Open failure details. " + deletion.error, () => OpenDeletionError(deletion));
+                        "Open failure details. " + deletion.error, row.key, null,
+                        () => OpenDeletionError(deletion));
                 return;
             }
 
@@ -509,7 +487,8 @@ namespace UdonWorks.AvatarPresetUploader
                 GUI.color = previous;
                 if (deletion.status == DeletionStatus.DeleteFailed)
                     DrawFailureButton(new Rect(x, top + line + gap, width, line), "! Previous failure",
-                        "Open failure details. " + deletion.error, () => OpenDeletionError(deletion));
+                        "Open failure details. " + deletion.error, row.key, null,
+                        () => OpenDeletionError(deletion));
                 return;
             }
 
@@ -517,7 +496,8 @@ namespace UdonWorks.AvatarPresetUploader
             bool succeeded = deletion.status == DeletionStatus.Deleted;
             if (failed)
                 DrawFailureButton(new Rect(x, top, width, line), "! Delete failed",
-                    "Open failure details. " + deletion.error, () => OpenDeletionError(deletion));
+                    "Open failure details. " + deletion.error, row.key, null,
+                    () => OpenDeletionError(deletion));
             else
                 DrawPublishStatus(new Rect(x, top, width, line), succeeded ? "✓ Deleted" : DeletionLabel(deletion.status),
                     succeeded, deletion.status == DeletionStatus.Canceled, false);
@@ -530,14 +510,15 @@ namespace UdonWorks.AvatarPresetUploader
             }
         }
 
-        void DrawFailureButton(Rect rect, string label, string message, Action openDetails)
+        void DrawFailureButton(Rect rect, string label, string message, string rowKey, UploadPlatform? platform,
+            Action openDetails)
         {
             if (Event.current.type == EventType.Repaint)
             {
                 Rect windowRect = rect;
-                windowRect.position += publishTableOrigin.position + activePublishMatrixRect.position +
+                windowRect.position += activePublishMatrixRect.position +
                     new Vector2(0f, publishTree == null ? 0f : publishTree.Header.height);
-                PublishFailureButtonRectsForTests.Add(windowRect);
+                PublishFailureButtonRectsForTests.Add((rowKey, platform, windowRect));
             }
             Color previous = GUI.color;
             GUI.color = EditorGUIUtility.isProSkin ? new Color(1f, .55f, .50f) : new Color(.72f, .12f, .10f);
@@ -909,11 +890,9 @@ namespace UdonWorks.AvatarPresetUploader
             Save("Open simulated deletion error");
         }
 
-        void DrawPublishErrorPane(Rect pane)
+        void DrawPublishErrorPane(float paneHeight)
         {
-            activePublishPaneOrigin = pane.position;
-            GUILayout.BeginArea(pane);
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.ExpandWidth(true), GUILayout.Height(paneHeight));
             EditorGUILayout.BeginHorizontal();
             var errors = BuildPublishErrors();
             int currentIndex = FindCurrentPublishError(errors);
@@ -921,23 +900,19 @@ namespace UdonWorks.AvatarPresetUploader
             GUILayout.Label(errors.Count == 0 ? "0 / 0" : (currentIndex + 1) + " / " + errors.Count,
                 EditorStyles.miniLabel, GUILayout.Width(40f));
             if (Event.current.type == EventType.Repaint)
-                PublishErrorCountRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                    publishTableOrigin.position + pane.position);
+                PublishErrorCountRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             using (new EditorGUI.DisabledScope(!PublishMatrixProjection.CanNavigateErrors(errors.Count)))
             {
                 if (GUILayout.Button("Previous", EditorStyles.miniButton, GUILayout.Width(58f))) NavigatePublishError(-1);
                 if (Event.current.type == EventType.Repaint)
-                    PublishErrorPreviousRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                        publishTableOrigin.position + pane.position);
+                    PublishErrorPreviousRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
                 if (GUILayout.Button("Next", EditorStyles.miniButton, GUILayout.Width(42f))) NavigatePublishError(1);
                 if (Event.current.type == EventType.Repaint)
-                    PublishErrorNextRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                        publishTableOrigin.position + pane.position);
+                    PublishErrorNextRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             }
             bool close = GUILayout.Button(new GUIContent("×", "Close error details"), EditorStyles.miniButton, GUILayout.Width(24f));
             if (Event.current.type == EventType.Repaint)
-                PublishErrorCloseRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                    publishTableOrigin.position + pane.position);
+                PublishErrorCloseRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             EditorGUILayout.EndHorizontal();
             if (close)
             {
@@ -954,10 +929,22 @@ namespace UdonWorks.AvatarPresetUploader
             EditorGUILayout.EndScrollView();
             // The scroll view is a layout group; its allocated rect is available from the parent after it closes.
             if (Event.current.type == EventType.Repaint)
-                PublishErrorScrollRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                    publishTableOrigin.position + pane.position);
+                PublishErrorScrollRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             EditorGUILayout.EndVertical();
-            GUILayout.EndArea();
+            if (Event.current.type == EventType.Repaint)
+            {
+                PublishErrorPaneRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
+                PublishTableRectForTests = Rect.MinMaxRect(PublishMatrixRectForTests.xMin,
+                    PublishMatrixRectForTests.yMin, PublishErrorPaneRectForTests.xMax,
+                    PublishErrorPaneRectForTests.yMax);
+            }
+        }
+
+        Rect ToPublishWindowRect(Rect guiRect)
+        {
+            Vector2 minimum = GUIUtility.GUIToScreenPoint(guiRect.min) - publishGuiScreenOrigin;
+            Vector2 maximum = GUIUtility.GUIToScreenPoint(guiRect.max) - publishGuiScreenOrigin;
+            return Rect.MinMaxRect(minimum.x, minimum.y, maximum.x, maximum.y);
         }
 
         sealed class PublishErrorDetails
@@ -1010,28 +997,23 @@ namespace UdonWorks.AvatarPresetUploader
             PublishErrorDetails details = GetPublishErrorDetails();
             EditorGUILayout.LabelField(details.title + " · " + details.platform, EditorStyles.boldLabel);
             if (Event.current.type == EventType.Repaint)
-                PublishErrorTitleRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                    publishTableOrigin.position + activePublishPaneOrigin);
+                PublishErrorTitleRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             EditorGUILayout.LabelField("Failed stage: " + details.stage + " · attempt " + details.attempt,
                 EditorStyles.wordWrappedMiniLabel);
             if (Event.current.type == EventType.Repaint)
-                PublishErrorStageRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                    publishTableOrigin.position + activePublishPaneOrigin);
+                PublishErrorStageRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             EditorGUILayout.LabelField(details.message, EditorStyles.wordWrappedLabel);
             if (Event.current.type == EventType.Repaint)
-                PublishErrorMessageRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                    publishTableOrigin.position + activePublishPaneOrigin);
+                PublishErrorMessageRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             EditorGUILayout.LabelField("Related target: " + details.targetName, EditorStyles.wordWrappedMiniLabel);
             if (Event.current.type == EventType.Repaint)
-                PublishErrorTargetRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                    publishTableOrigin.position + activePublishPaneOrigin);
+                PublishErrorTargetRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             if (details.target && GUILayout.Button("Select related source object", EditorStyles.miniButton, GUILayout.Width(220f)))
                 Selection.activeGameObject = details.target;
 
             showRawLog = EditorGUILayout.Foldout(showRawLog, "Raw log", true);
             if (Event.current.type == EventType.Repaint)
-                PublishErrorRawFoldoutRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                    publishTableOrigin.position + activePublishPaneOrigin);
+                PublishErrorRawFoldoutRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             if (showRawLog)
             {
                 string rawLog = details.rawLog ?? "";
@@ -1040,20 +1022,17 @@ namespace UdonWorks.AvatarPresetUploader
                 EditorGUILayout.SelectableLabel(rawLog, EditorStyles.textArea,
                     GUILayout.ExpandWidth(true), GUILayout.Height(logHeight));
                 if (Event.current.type == EventType.Repaint)
-                    PublishErrorRawLogRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                        publishTableOrigin.position + activePublishPaneOrigin);
+                    PublishErrorRawLogRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
                 if (GUILayout.Button("Copy raw log", EditorStyles.miniButton, GUILayout.Width(110f)))
                     EditorGUIUtility.systemCopyBuffer = rawLog;
                 if (Event.current.type == EventType.Repaint)
-                    PublishErrorCopyRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                        publishTableOrigin.position + activePublishPaneOrigin);
+                    PublishErrorCopyRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
             }
             EditorGUILayout.LabelField("Retry queues only failed or unfinished operations in the confirmed run snapshot. " +
                 "Successful operations are not replayed.", EditorStyles.wordWrappedMiniLabel);
             if (Event.current.type == EventType.Repaint)
             {
-                PublishErrorRetryRectForTests = TranslatePublishRect(GUILayoutUtility.GetLastRect(),
-                    publishTableOrigin.position + activePublishPaneOrigin);
+                PublishErrorRetryRectForTests = ToPublishWindowRect(GUILayoutUtility.GetLastRect());
                 PublishErrorRenderedTextForTests = details.title + "\n" + details.platform + "\n" + details.stage +
                     "\n" + details.message + "\n" + details.targetName + "\n" + details.rawLog;
             }
