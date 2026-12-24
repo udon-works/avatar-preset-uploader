@@ -10,7 +10,9 @@ namespace UdonWorks.AvatarPresetUploader
     public enum UploadPlatform { Windows, Android, IOS }
     public enum CombinationDecision { Pending, Enabled, Disabled }
     public enum OperationStatus { NotStarted, Queued, Building, Built, Uploading, Uploaded, BuildFailed, UploadFailed, Canceled, Verifying }
-    public enum DemoFreshness { Unknown, New, Update, Latest }
+    public enum DemoFreshness { Unknown = 0, New = 1, Changed = 2, Latest = 3 }
+    public enum DeletionStatus { NotStarted, Queued, Deleting, Verifying, Deleted, DeleteFailed, Canceled }
+    public enum DeletionReason { Disabled, CombinationRemoved }
     public enum FilterChoice { Ignore, Include, Exclude }
     public enum CombinationFilterMode { SearchByName, FilterByOptions }
     [Serializable] public sealed class OptionFilterState { public string optionId; public FilterChoice choice; }
@@ -28,6 +30,7 @@ namespace UdonWorks.AvatarPresetUploader
         public string nameOverride = "";
         public string historicalName = "";
         public string blueprintId = "";
+        public List<string> blueprintHistory = new List<string>();
         public bool wasPresent;
         public bool confirmedBefore;
         public bool lastConfirmedEnabled = true;
@@ -47,6 +50,7 @@ namespace UdonWorks.AvatarPresetUploader
         public List<DemoAttemptRecord> attempts = new List<DemoAttemptRecord>();
         public bool injectBuildFailure;
         public bool injectUploadFailure;
+        public bool outcomeUncertain;
         public float progress;
         public DemoFreshness freshness = DemoFreshness.Unknown;
     }
@@ -55,6 +59,30 @@ namespace UdonWorks.AvatarPresetUploader
         public string attemptId;
         public OperationStatus build;
         public OperationStatus upload;
+        public string error;
+        public string rawLog;
+    }
+    [Serializable] public sealed class DeletionRecord
+    {
+        public string combinationId;
+        public string blueprintId;
+        public string historicalName;
+        public DeletionReason reason;
+        public bool selected;
+        public bool selectionOverridden;
+        public DeletionStatus status;
+        public string attemptId = "";
+        public string error = "";
+        public string rawLog = "";
+        public float progress;
+        public bool injectFailure;
+        public bool outcomeUncertain;
+        public List<DeletionAttemptRecord> attempts = new List<DeletionAttemptRecord>();
+    }
+    [Serializable] public sealed class DeletionAttemptRecord
+    {
+        public string attemptId;
+        public DeletionStatus status;
         public string error;
         public string rawLog;
     }
@@ -69,6 +97,11 @@ namespace UdonWorks.AvatarPresetUploader
         public List<CombinationRecord> combinations = new List<CombinationRecord>();
         public List<PlatformRecord> platforms = new List<PlatformRecord>();
         public List<string> runPlatformKeys = new List<string>();
+        public List<DeletionRecord> deletions = new List<DeletionRecord>();
+        public List<string> runDeletionKeys = new List<string>();
+        public List<string> runRowKeys = new List<string>();
+        public bool showRunResults;
+        // Read only by the one-time projection migration; new state is stored in deletions.
         public List<ObsoleteUpload> obsoleteUploads = new List<ObsoleteUpload>();
         public List<string> expandedFilters = new List<string>();
         public List<OptionFilterState> optionFilters = new List<OptionFilterState>();
@@ -89,10 +122,13 @@ namespace UdonWorks.AvatarPresetUploader
         public bool selectionClearedExplicitly;
         public string search = "";
         public string errorCombinationId = "";
+        public string errorBlueprintId = "";
         public UploadPlatform errorPlatform;
-        public bool showObsolete;
+        public bool errorIsDeletion;
+        public float errorDetailHeight = 210f;
         public bool failNextBuild;
         public bool failNextUpload;
+        public bool failNextDelete;
         public bool failNextSharedFailure;
         public bool sharedFailurePaused;
         public string sharedFailureMessage = "";
@@ -374,6 +410,9 @@ namespace UdonWorks.AvatarPresetUploader
         public PresetOption FindOption(string id) { foreach (var g in groups) foreach (var o in g.options) if (o.id == id) return o; return null; }
         public CombinationRecord FindCombination(string id) { return combinations.Find(x => x.id == id); }
         public PlatformRecord FindPlatform(string id, UploadPlatform platform) { return platforms.Find(x => x.combinationId == id && x.platform == platform); }
+        public DeletionRecord FindDeletion(string combinationId, string blueprintId) => deletions.Find(x => x.combinationId == combinationId && x.blueprintId == blueprintId);
+        public DeletionRecord FindDeletionByKey(string key) => deletions.Find(x => DeletionKey(x.combinationId, x.blueprintId) == key);
+        public static string DeletionKey(string combinationId, string blueprintId) => (combinationId ?? "") + "\u001f" + (blueprintId ?? "");
         public string DisplayName(CombinationRecord c) { if (c == null) return "(missing combination)"; if (!string.IsNullOrWhiteSpace(c.nameOverride)) return c.nameOverride; if (!c.wasPresent && !string.IsNullOrWhiteSpace(c.historicalName)) return c.historicalName; var names = new List<string>(); foreach (var g in groups) foreach (var o in g.options) if (c.optionIds.Contains(o.id)) names.Add(o.name); return names.Count == 0 ? "None" : string.Join(" + ", names.ToArray()); }
         public static bool IsAutomaticEmptyCombinationName(CombinationRecord c) => c != null && string.IsNullOrWhiteSpace(c.nameOverride) && c.optionIds != null && c.optionIds.Count == 0;
         public string FeatureComposition(CombinationRecord c)
@@ -397,5 +436,29 @@ namespace UdonWorks.AvatarPresetUploader
         }
         public static readonly UploadPlatform[] AllPlatforms = { UploadPlatform.Windows, UploadPlatform.Android, UploadPlatform.IOS };
         public void EnsurePlatformRecords(string id) { foreach (var p in AllPlatforms) if (FindPlatform(id, p) == null) platforms.Add(new PlatformRecord { combinationId = id, platform = p, selected = true, freshness = DemoFreshness.New }); }
+        public DeletionRecord EnsureDeletionRecord(string combinationId, string blueprintId, string name, DeletionReason reason)
+        {
+            var record = FindDeletion(combinationId, blueprintId);
+            if (record == null)
+            {
+                record = new DeletionRecord
+                {
+                    combinationId = combinationId,
+                    blueprintId = blueprintId,
+                    historicalName = name ?? "",
+                    reason = reason,
+                    selected = reason == DeletionReason.Disabled
+                };
+                deletions.Add(record);
+            }
+            else
+            {
+                record.historicalName = string.IsNullOrEmpty(name) ? record.historicalName : name;
+                if (record.reason != reason && !record.selectionOverridden && record.status == DeletionStatus.NotStarted)
+                    record.selected = reason == DeletionReason.Disabled;
+                record.reason = reason;
+            }
+            return record;
+        }
     }
 }

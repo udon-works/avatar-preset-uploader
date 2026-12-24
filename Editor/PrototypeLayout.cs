@@ -80,6 +80,8 @@ namespace UdonWorks.AvatarPresetUploader
         public static Vector2Int VisibleGridRows(float scrollY, float viewportHeight, float[] rowHeights)
         {
             if (rowHeights == null || rowHeights.Length == 0) return Vector2Int.zero;
+            scrollY = Mathf.Max(0f, scrollY);
+            viewportHeight = Mathf.Max(0f, viewportHeight);
             float top = 0f;
             int first = 0;
             while (first < rowHeights.Length && top + rowHeights[first] <= scrollY) top += rowHeights[first++];
@@ -231,7 +233,7 @@ namespace UdonWorks.AvatarPresetUploader
         public static void DrawPublishFrame(float footerHeight, Action drawHeader, Action drawTable, Action drawFooter)
         {
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            EditorGUILayout.BeginVertical(EditorStyles.toolbar, GUILayout.ExpandWidth(true), GUILayout.Height(76f));
+            EditorGUILayout.BeginVertical(EditorStyles.toolbar, GUILayout.ExpandWidth(true), GUILayout.Height(88f));
             drawHeader();
             EditorGUILayout.EndVertical();
             drawTable();
@@ -249,20 +251,76 @@ namespace UdonWorks.AvatarPresetUploader
 
         public static Rect PublishRows(float width, float height)
         {
-            const float fixedHeaderHeight = 34;
+            const float fixedHeaderHeight = 38;
             return new Rect(0, fixedHeaderHeight, width, Mathf.Max(0, height - fixedHeaderHeight));
         }
 
-        public static float PublishListWidth(float width, bool showErrorDetails)
+        public static Vector2Int VisiblePublishRows(float scrollY, float viewportHeight, float[] rowHeights)
         {
-            return showErrorDetails ? Mathf.Clamp(width - Mathf.Clamp(width * .38f, 250, 360), 360, width) : width;
+            return VisibleGridRows(scrollY, viewportHeight, rowHeights);
         }
 
-        public static Vector2Int VisiblePublishRows(float scrollY, float viewportHeight, int rowCount, float rowHeight = 42)
+        public static float PublishRowTop(float[] rowHeights, int row) => GridRowTop(rowHeights, row);
+
+        public static float PublishRowsHeight(float[] rowHeights) => GridRowsHeight(rowHeights);
+
+        public static float[] PublishRowOffsets(float[] rowHeights)
         {
-            int first = Mathf.Clamp(Mathf.FloorToInt(scrollY / rowHeight), 0, rowCount);
-            int last = Mathf.Clamp(Mathf.CeilToInt((scrollY + viewportHeight) / rowHeight), first, rowCount);
-            return new Vector2Int(first, last);
+            int count = rowHeights == null ? 0 : rowHeights.Length;
+            var offsets = new float[count + 1];
+            for (int index = 0; index < count; index++) offsets[index + 1] = offsets[index] + Mathf.Max(0f, rowHeights[index]);
+            return offsets;
+        }
+
+        public static float PublishOffsetHeight(float[] rowOffsets)
+        {
+            return rowOffsets == null || rowOffsets.Length == 0 ? 0f : rowOffsets[rowOffsets.Length - 1];
+        }
+
+        public static float PublishRowTopFromOffsets(float[] rowOffsets, int row)
+        {
+            if (rowOffsets == null || rowOffsets.Length <= 1) return 0f;
+            return rowOffsets[Mathf.Clamp(row, 0, rowOffsets.Length - 1)];
+        }
+
+        public static Vector2Int VisiblePublishRowsFromOffsets(float scrollY, float viewportHeight, float[] rowOffsets)
+        {
+            if (rowOffsets == null || rowOffsets.Length <= 1) return Vector2Int.zero;
+            int count = rowOffsets.Length - 1;
+            float start = Mathf.Max(0f, scrollY);
+            float end = start + Mathf.Max(0f, viewportHeight);
+            int low = 0;
+            int high = count;
+            while (low < high)
+            {
+                int middle = low + (high - low) / 2;
+                if (rowOffsets[middle + 1] <= start) low = middle + 1;
+                else high = middle;
+            }
+            int first = low;
+            low = 0;
+            high = count;
+            while (low < high)
+            {
+                int middle = low + (high - low) / 2;
+                if (rowOffsets[middle] < end) low = middle + 1;
+                else high = middle;
+            }
+            return new Vector2Int(first, Mathf.Max(first, low));
+        }
+
+        public static float PublishRowHeight(float wrappedNameHeight, float minimumHeight, float operationContentHeight)
+        {
+            return Mathf.Max(minimumHeight, Mathf.Max(wrappedNameHeight + 27f, operationContentHeight));
+        }
+
+        public static float ClampPublishPaneHeight(float preferredHeight, float availableHeight,
+            float minimumHeight = 112f, float reservedMatrixHeight = 96f)
+        {
+            float available = Mathf.Max(0f, availableHeight);
+            float maximum = Mathf.Clamp(available - Mathf.Max(0f, reservedMatrixHeight), 0f, available);
+            float minimum = Mathf.Min(Mathf.Max(0f, minimumHeight), maximum);
+            return Mathf.Clamp(preferredHeight, minimum, maximum);
         }
     }
 }

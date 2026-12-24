@@ -40,7 +40,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         {
             if (!settings) return;
             CombinationEngine.Reconcile(settings);
-            CombinationEngine.SyncObsoleteUploads(settings);
+            CombinationEngine.SyncDeletionRecords(settings);
             RefreshViews();
         }
 

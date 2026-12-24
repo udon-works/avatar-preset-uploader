@@ -128,7 +128,6 @@ namespace UdonWorks.AvatarPresetUploader
                         record.confirmedBefore = true;
                         record.lastConfirmedEnabled = record.decision == CombinationDecision.Enabled;
                     }
-                    MoveUploadsToObsolete(settings, record);
                 }
             }
             foreach (var ids in generated)
@@ -154,17 +153,25 @@ namespace UdonWorks.AvatarPresetUploader
                 }
                 else record.optionIds = new List<string>(ids);
                 settings.EnsurePlatformRecords(id);
+                foreach (var platform in AvatarPresetSettings.AllPlatforms)
+                {
+                    var state = settings.FindPlatform(id, platform);
+                    if (state != null && !state.selectionOverridden)
+                        state.selected = state.freshness != DemoFreshness.Latest;
+                }
             }
-            foreach (var record in settings.combinations.Where(x => string.IsNullOrEmpty(x.blueprintId))) record.blueprintId = DemoBlueprintId(record.id);
+            foreach (var record in settings.combinations.Where(x => x.wasPresent && x.decision != CombinationDecision.Disabled && string.IsNullOrEmpty(x.blueprintId)))
+                record.blueprintId = NextDemoBlueprintId(record);
             foreach (var duplicate in settings.combinations.GroupBy(x => x.blueprintId, StringComparer.Ordinal).Where(x => x.Count() > 1))
-                foreach (var record in duplicate) record.blueprintId = DemoBlueprintId(record.id);
+                foreach (var record in duplicate.Where(x => x.wasPresent && x.decision != CombinationDecision.Disabled))
+                    record.blueprintId = NextDemoBlueprintId(record);
             var selected = settings.FindCombination(settings.selectedCombinationId);
             if (selected == null || !selected.wasPresent)
             {
                 if (settings.selectionClearedExplicitly) settings.selectedCombinationId = "";
                 else settings.selectedCombinationId = settings.combinations.FirstOrDefault(x => x.wasPresent)?.id ?? "";
             }
-            SyncObsoleteUploads(settings);
+            SyncDeletionRecords(settings);
             var groupIds = new HashSet<string>(settings.groups.Where(x => x != null).Select(x => x.id), StringComparer.Ordinal);
             var optionIds = new HashSet<string>(settings.groups.Where(x => x != null && x.options != null).SelectMany(x => x.options).Where(x => x != null).Select(x => x.id), StringComparer.Ordinal);
             settings.optionFilters.RemoveAll(x => x == null || !optionIds.Contains(x.optionId));
@@ -193,19 +200,58 @@ namespace UdonWorks.AvatarPresetUploader
                 {
                     record.historicalName = pair.Value;
                     foreach (var upload in settings.obsoleteUploads.Where(x => x.combinationId == record.id)) upload.name = pair.Value;
+                    foreach (var deletion in settings.deletions.Where(x => x.combinationId == record.id)) deletion.historicalName = pair.Value;
                 }
             }
         }
 
-        public static void SyncObsoleteUploads(AvatarPresetSettings settings)
+        public static void SyncDeletionRecords(AvatarPresetSettings settings)
         {
-            settings.obsoleteUploads.RemoveAll(x =>
+            DemoPipeline.ReconcileUncertain(settings);
+            foreach (var combination in settings.combinations.Where(x => x.wasPresent && x.decision != CombinationDecision.Disabled && string.IsNullOrEmpty(x.blueprintId)))
+                combination.blueprintId = NextDemoBlueprintId(combination);
+            foreach (var state in settings.platforms)
             {
-                var combination = settings.FindCombination(x.combinationId);
-                return combination != null && combination.wasPresent && combination.decision == CombinationDecision.Enabled;
-            });
-            foreach (var record in settings.combinations.Where(x => !x.wasPresent || x.decision == CombinationDecision.Disabled))
-                MoveUploadsToObsolete(settings, record);
+                var combination = settings.FindCombination(state.combinationId);
+                if (combination != null && combination.wasPresent && !state.selectionOverridden && state.freshness != DemoFreshness.Latest)
+                    state.selected = true;
+            }
+            var obsolete = settings.obsoleteUploads.ToList();
+            var retainedLegacyRecords = new List<ObsoleteUpload>();
+            foreach (var group in obsolete.GroupBy(x => AvatarPresetSettings.DeletionKey(x.combinationId, x.blueprintId), StringComparer.Ordinal))
+            {
+                var first = group.First();
+                var combination = settings.FindCombination(first.combinationId);
+                if (combination != null && combination.decision == CombinationDecision.Pending)
+                {
+                    retainedLegacyRecords.AddRange(group);
+                    continue;
+                }
+                if (combination != null && combination.wasPresent && combination.decision == CombinationDecision.Enabled)
+                {
+                    if (!string.IsNullOrEmpty(first.blueprintId) &&
+                        !string.Equals(first.blueprintId, combination.blueprintId, StringComparison.Ordinal))
+                    {
+                        if (combination.blueprintHistory == null) combination.blueprintHistory = new List<string>();
+                        if (!combination.blueprintHistory.Contains(first.blueprintId)) combination.blueprintHistory.Add(first.blueprintId);
+                    }
+                    continue;
+                }
+                var reason = combination != null && combination.wasPresent && combination.decision == CombinationDecision.Disabled
+                    ? DeletionReason.Disabled : DeletionReason.CombinationRemoved;
+                settings.EnsureDeletionRecord(first.combinationId, first.blueprintId,
+                    combination == null ? first.name : settings.DisplayName(combination), reason);
+            }
+            settings.obsoleteUploads.Clear();
+            settings.obsoleteUploads.AddRange(retainedLegacyRecords);
+
+            foreach (var combination in settings.combinations.Where(x => x.decision == CombinationDecision.Disabled || !x.wasPresent))
+            {
+                if (combination.decision == CombinationDecision.Pending || string.IsNullOrEmpty(combination.blueprintId)) continue;
+                if (!settings.platforms.Any(x => x.combinationId == combination.id && x.upload == OperationStatus.Uploaded)) continue;
+                var reason = combination.wasPresent ? DeletionReason.Disabled : DeletionReason.CombinationRemoved;
+                settings.EnsureDeletionRecord(combination.id, combination.blueprintId, settings.DisplayName(combination), reason);
+            }
         }
 
         internal static string DemoBlueprintId(string canonicalId)
@@ -213,11 +259,11 @@ namespace UdonWorks.AvatarPresetUploader
             return "DEMO-BP-" + (canonicalId.StartsWith("comb-", StringComparison.Ordinal) ? canonicalId.Substring(5) : canonicalId);
         }
 
-        private static void MoveUploadsToObsolete(AvatarPresetSettings settings, CombinationRecord record)
+        internal static string NextDemoBlueprintId(CombinationRecord record)
         {
-            foreach (var state in settings.platforms.Where(x => x.combinationId == record.id && x.upload == OperationStatus.Uploaded))
-                if (!settings.obsoleteUploads.Any(x => x.combinationId == record.id && x.platform == state.platform && x.blueprintId == record.blueprintId))
-                    settings.obsoleteUploads.Add(new ObsoleteUpload { combinationId = record.id, platform = state.platform, blueprintId = record.blueprintId, name = settings.DisplayName(record) });
+            var baseId = DemoBlueprintId(record.id);
+            var generation = (record.blueprintHistory == null ? 0 : record.blueprintHistory.Count) + 1;
+            return generation <= 1 ? baseId : baseId + "-" + generation;
         }
     }
 
@@ -261,13 +307,29 @@ namespace UdonWorks.AvatarPresetUploader
                 if (state.build == OperationStatus.Building) state.build = OperationStatus.Queued;
                 if (state.upload == OperationStatus.Uploading) state.upload = OperationStatus.Queued;
             }
+            foreach (var deletion in settings.deletions)
+                if (deletion.status == DeletionStatus.Deleting) deletion.status = DeletionStatus.Queued;
         }
 
-        public static void Queue(AvatarPresetSettings settings, CombinationRecord combination, bool allowLatestReupload = true, bool requirePreviousAttempt = false)
+        public static void Queue(AvatarPresetSettings settings, CombinationRecord combination, bool allowLatestReupload = true,
+            bool requirePreviousAttempt = false, ISet<string> allowedRunKeys = null)
         {
+            ReconcileUncertain(settings);
             if (combination == null || !combination.wasPresent || combination.decision != CombinationDecision.Enabled) return;
-            foreach (var state in settings.platforms.Where(x => x.combinationId == combination.id && x.selected && (!requirePreviousAttempt || !string.IsNullOrEmpty(x.attemptId))))
+            foreach (var state in settings.platforms.Where(x => x.combinationId == combination.id && x.selected &&
+                (!requirePreviousAttempt || !string.IsNullOrEmpty(x.attemptId)) &&
+                (allowedRunKeys == null || allowedRunKeys.Contains(RunPlatformKey(x)))))
             {
+                if (state.outcomeUncertain)
+                {
+                    state.outcomeUncertain = false;
+                    state.build = OperationStatus.Built;
+                    state.upload = OperationStatus.Uploaded;
+                    state.freshness = DemoFreshness.Latest;
+                    state.selected = false;
+                    state.selectionOverridden = false;
+                    continue;
+                }
                 if (state.build == OperationStatus.Queued || state.build == OperationStatus.Building || state.upload == OperationStatus.Queued || state.upload == OperationStatus.Uploading || state.upload == OperationStatus.Verifying) continue;
                 if (state.upload == OperationStatus.Uploaded && !allowLatestReupload) continue;
                 if (state.upload == OperationStatus.Uploaded && allowLatestReupload)
@@ -299,6 +361,72 @@ namespace UdonWorks.AvatarPresetUploader
             }
         }
 
+        public static void QueueDeletion(AvatarPresetSettings settings, IEnumerable<string> confirmedKeys, bool requirePreviousAttempt = false)
+        {
+            ReconcileUncertain(settings);
+            foreach (var key in confirmedKeys.Distinct(StringComparer.Ordinal))
+            {
+                var deletion = settings.FindDeletionByKey(key);
+                if (deletion == null || !deletion.selected || deletion.status == DeletionStatus.Deleted ||
+                    requirePreviousAttempt && string.IsNullOrEmpty(deletion.attemptId)) continue;
+                if (!DeletionEligible(settings, deletion)) continue;
+                if (deletion.outcomeUncertain)
+                {
+                    deletion.outcomeUncertain = false;
+                    CompleteDeletion(settings, deletion);
+                    continue;
+                }
+                if (deletion.status == DeletionStatus.Queued || deletion.status == DeletionStatus.Deleting || deletion.status == DeletionStatus.Verifying) continue;
+                if (!string.IsNullOrEmpty(deletion.error))
+                {
+                    deletion.attempts.Add(new DeletionAttemptRecord
+                    {
+                        attemptId = deletion.attemptId,
+                        status = deletion.status,
+                        error = deletion.error,
+                        rawLog = deletion.rawLog
+                    });
+                    if (deletion.attempts.Count > 10) deletion.attempts.RemoveAt(0);
+                }
+                deletion.status = DeletionStatus.Queued;
+                deletion.attemptId = Guid.NewGuid().ToString("N");
+                deletion.progress = 0f;
+                deletion.error = "";
+                deletion.rawLog = "";
+                deletion.injectFailure = false;
+            }
+        }
+
+        public static void ReconcileUncertain(AvatarPresetSettings settings)
+        {
+            foreach (var state in settings.platforms.Where(x => x.outcomeUncertain))
+            {
+                state.outcomeUncertain = false;
+                state.build = OperationStatus.Built;
+                state.upload = OperationStatus.Uploaded;
+                state.freshness = DemoFreshness.Latest;
+                state.selected = false;
+                state.selectionOverridden = false;
+            }
+            foreach (var deletion in settings.deletions.Where(x => x.outcomeUncertain).ToList())
+            {
+                deletion.outcomeUncertain = false;
+                if (DeletionEligible(settings, deletion)) CompleteDeletion(settings, deletion);
+                else
+                {
+                    deletion.status = DeletionStatus.Canceled;
+                    deletion.progress = 0f;
+                }
+            }
+        }
+
+        private static bool DeletionEligible(AvatarPresetSettings settings, DeletionRecord deletion)
+        {
+            var combination = settings.FindCombination(deletion.combinationId);
+            return combination == null || combination.decision != CombinationDecision.Pending &&
+                (!combination.wasPresent || combination.decision != CombinationDecision.Enabled);
+        }
+
         public static void Tick(AvatarPresetSettings settings, float delta)
         {
             if (settings.sharedFailurePaused) return;
@@ -323,7 +451,7 @@ namespace UdonWorks.AvatarPresetUploader
                             state.build = OperationStatus.BuildFailed;
                             SetError(settings, state, "DEMO BUILD FAILURE: simulated avatar validation rejected a sample target.", "Build stage", "No SDK was called.");
                         }
-                        else { state.build = OperationStatus.Built; state.progress = 0f; state.upload = OperationStatus.Queued; state.freshness = DemoFreshness.Update; }
+                        else { state.build = OperationStatus.Built; state.progress = 0f; state.upload = OperationStatus.Queued; state.freshness = DemoFreshness.Changed; }
                     }
                 }
                 else if (state.upload == OperationStatus.Queued) state.upload = OperationStatus.Uploading;
@@ -341,6 +469,70 @@ namespace UdonWorks.AvatarPresetUploader
                     }
                 }
             }
+            foreach (var deletion in settings.deletions)
+            {
+                if (!DeletionEligible(settings, deletion))
+                {
+                    if (deletion.status == DeletionStatus.Queued || deletion.status == DeletionStatus.Deleting ||
+                        deletion.status == DeletionStatus.Verifying)
+                    {
+                        deletion.status = DeletionStatus.Canceled;
+                        deletion.progress = 0f;
+                        deletion.outcomeUncertain = false;
+                    }
+                    continue;
+                }
+                if (deletion.status == DeletionStatus.Queued) deletion.status = DeletionStatus.Deleting;
+                else if (deletion.status == DeletionStatus.Deleting)
+                {
+                    deletion.progress += delta * .8f;
+                    if (deletion.progress >= .5f)
+                    {
+                        if (deletion.injectFailure)
+                        {
+                            deletion.status = DeletionStatus.DeleteFailed;
+                            deletion.error = "DEMO DELETE FAILURE: simulated deletion could not be verified.";
+                            deletion.rawLog = "[DEMO] Delete stage\n[DEMO] Injected failure for Blueprint " + deletion.blueprintId + "\nNo SDK or network request was made.";
+                        }
+                        else deletion.status = DeletionStatus.Verifying;
+                    }
+                }
+                else if (deletion.status == DeletionStatus.Verifying) CompleteDeletion(settings, deletion);
+            }
+        }
+
+        private static void CompleteDeletion(AvatarPresetSettings settings, DeletionRecord deletion)
+        {
+            deletion.status = DeletionStatus.Deleted;
+            deletion.progress = 1f;
+            deletion.error = "";
+            var combination = settings.FindCombination(deletion.combinationId);
+            bool deletesActiveBlueprint = combination == null ||
+                string.Equals(combination.blueprintId, deletion.blueprintId, StringComparison.Ordinal);
+            if (combination != null && !string.IsNullOrEmpty(deletion.blueprintId))
+            {
+                if (combination.blueprintHistory == null) combination.blueprintHistory = new List<string>();
+                if (!combination.blueprintHistory.Contains(deletion.blueprintId)) combination.blueprintHistory.Add(deletion.blueprintId);
+                if (deletesActiveBlueprint) combination.blueprintId = "";
+            }
+            if (deletesActiveBlueprint)
+            {
+                foreach (var state in settings.platforms.Where(x => x.combinationId == deletion.combinationId))
+                {
+                    state.build = OperationStatus.NotStarted;
+                    state.upload = OperationStatus.NotStarted;
+                    state.freshness = DemoFreshness.New;
+                    state.selected = false;
+                    state.selectionOverridden = false;
+                    state.progress = 0f;
+                    state.error = "";
+                    state.rawLog = "";
+                    state.errorTargetId = "";
+                    state.attemptId = "";
+                    state.outcomeUncertain = false;
+                }
+            }
+            settings.obsoleteUploads.RemoveAll(x => x.combinationId == deletion.combinationId && x.blueprintId == deletion.blueprintId);
         }
 
         private static void SetError(AvatarPresetSettings settings, PlatformRecord state, string message, string stage, string lastLine)
@@ -360,10 +552,18 @@ namespace UdonWorks.AvatarPresetUploader
             foreach (var state in settings.platforms)
                 if (state.build == OperationStatus.Queued || state.build == OperationStatus.Building || state.upload == OperationStatus.Queued || state.upload == OperationStatus.Uploading || state.upload == OperationStatus.Verifying)
                 {
+                    if (state.upload == OperationStatus.Verifying) state.outcomeUncertain = true;
                     if (state.upload == OperationStatus.Uploading || state.upload == OperationStatus.Queued || state.upload == OperationStatus.Verifying) state.build = OperationStatus.Built;
                     else state.build = OperationStatus.Canceled;
                     state.upload = OperationStatus.Canceled;
                     state.progress = 0f;
+                }
+            foreach (var deletion in settings.deletions)
+                if (deletion.status == DeletionStatus.Queued || deletion.status == DeletionStatus.Deleting || deletion.status == DeletionStatus.Verifying)
+                {
+                    if (deletion.status == DeletionStatus.Verifying) deletion.outcomeUncertain = true;
+                    deletion.status = DeletionStatus.Canceled;
+                    deletion.progress = 0f;
                 }
         }
 
@@ -377,7 +577,8 @@ namespace UdonWorks.AvatarPresetUploader
 
         public static bool HasWork(AvatarPresetSettings settings)
         {
-            return settings.platforms.Any(x => x.build == OperationStatus.Queued || x.build == OperationStatus.Building || x.upload == OperationStatus.Queued || x.upload == OperationStatus.Uploading || x.upload == OperationStatus.Verifying);
+            return settings.platforms.Any(x => x.build == OperationStatus.Queued || x.build == OperationStatus.Building || x.upload == OperationStatus.Queued || x.upload == OperationStatus.Uploading || x.upload == OperationStatus.Verifying) ||
+                settings.deletions.Any(x => x.status == DeletionStatus.Queued || x.status == DeletionStatus.Deleting || x.status == DeletionStatus.Verifying);
         }
 
         public static string RunPlatformKey(PlatformRecord state) { return state.combinationId + "|" + state.platform; }
@@ -408,7 +609,7 @@ namespace UdonWorks.AvatarPresetUploader
             foreach (var state in settings.platforms)
             {
                 if (state.freshness == DemoFreshness.Latest)
-                    state.freshness = DemoFreshness.Update;
+                    state.freshness = DemoFreshness.Changed;
                 if (!state.selectionOverridden && state.freshness != DemoFreshness.Latest) state.selected = true;
             }
         }

@@ -9,12 +9,12 @@ using UnityEngine;
 
 namespace UdonWorks.AvatarPresetUploader
 {
-    public sealed class AvatarPresetUploaderWindow : EditorWindow
+    public sealed partial class AvatarPresetUploaderWindow : EditorWindow
     {
         const string SettingsPath = "Assets/AvatarPresetUploader/AvatarPresetUploaderSettings.asset";
         AvatarPresetSettings settings;
         int tab;
-        Vector2 configureScroll, filterScroll, combinationsScroll, errorScroll, errorDetailScroll;
+        Vector2 configureScroll, filterScroll, combinationsScroll, errorDetailScroll;
         float tableScrollY;
         bool showRawLog, followActiveRows = true;
         readonly Dictionary<string, bool> showAllGroups = new Dictionary<string, bool>();
@@ -64,7 +64,13 @@ namespace UdonWorks.AvatarPresetUploader
                 EditorUtility.SetDirty(settings);
                 ScheduleSave();
             }
+            string publishStateBefore = EditorJsonUtility.ToJson(settings);
             CombinationEngine.Reconcile(settings);
+            if (!string.Equals(publishStateBefore, EditorJsonUtility.ToJson(settings), StringComparison.Ordinal))
+            {
+                EditorUtility.SetDirty(settings);
+                ScheduleSave();
+            }
             RefreshConfigureListViews();
             RefreshPendingPresentation();
             Resume();
@@ -91,7 +97,7 @@ namespace UdonWorks.AvatarPresetUploader
         {
             if (!settings) return;
             CombinationEngine.Reconcile(settings);
-            CombinationEngine.SyncObsoleteUploads(settings);
+            CombinationEngine.SyncDeletionRecords(settings);
             RefreshConfigureListViews();
             thumbnails.Invalidate();
             EditorUtility.SetDirty(settings);
@@ -116,7 +122,7 @@ namespace UdonWorks.AvatarPresetUploader
             var now = EditorApplication.timeSinceStartup; DemoPipeline.Tick(settings, Mathf.Clamp((float)(now - lastTick), 0, .25f)); lastTick = now;
             EditorUtility.SetDirty(settings); ScheduleSave(); Repaint();
         }
-        void Save(string label) { Undo.SetCurrentGroupName(label); CombinationEngine.SyncObsoleteUploads(settings); EditorUtility.SetDirty(settings); ScheduleSave(); Repaint(); }
+        void Save(string label) { Undo.SetCurrentGroupName(label); CombinationEngine.SyncDeletionRecords(settings); EditorUtility.SetDirty(settings); ScheduleSave(); Repaint(); }
         internal void SavePopupEdit(string label) => Save(label);
         void ScheduleSave() { if (saveRegistered) return; EditorApplication.delayCall += SaveDelayed; saveRegistered = true; }
         void SaveDelayed() { saveRegistered = false; if (settings) AssetDatabase.SaveAssets(); }
@@ -149,7 +155,7 @@ namespace UdonWorks.AvatarPresetUploader
                 EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
                 EditorGUI.BeginChangeCheck();
                 if (tab == 1) DrawCombinations(); else DrawPublish();
-                if (EditorGUI.EndChangeCheck()) { CombinationEngine.SyncObsoleteUploads(settings); EditorUtility.SetDirty(settings); ScheduleSave(); }
+                if (EditorGUI.EndChangeCheck()) { CombinationEngine.SyncDeletionRecords(settings); EditorUtility.SetDirty(settings); ScheduleSave(); }
                 EditorGUILayout.EndVertical();
             }
             CombinationNameField.FinishCombinationEvent(focusedAtEventStart, rawEventTypeAtEventStart,
@@ -1229,262 +1235,6 @@ namespace UdonWorks.AvatarPresetUploader
             m.AddItem(new GUIContent("All / Enable"), false, () => SetEnabled(true, false)); m.AddItem(new GUIContent("All / Disable"), false, () => SetEnabled(false, false)); m.ShowAsContext();
         }
         void SetEnabled(bool value, bool filtered) { var rows = (filtered ? Visible() : settings.combinations.Where(x => x.wasPresent).ToList()).Where(x => x.decision != CombinationDecision.Pending); foreach (var c in rows) { c.decision = value ? CombinationDecision.Enabled : CombinationDecision.Disabled; c.lastConfirmedEnabled = c.recommendedEnabled = value; } Save("Bulk enabled state"); }
-        void DrawPublish()
-        {
-            const float foot = 54;
-            var eligible = settings.combinations.Where(c => c.wasPresent && c.decision == CombinationDecision.Enabled).ToList();
-            int pending = settings.combinations.Count(c => c.wasPresent && c.decision == CombinationDecision.Pending);
-            int selectedAvatars = settings.platforms.Where(p => p.selected && IsEligible(p.combinationId)).Select(p => p.combinationId).Distinct().Count();
-            int selectedOperations = settings.platforms.Count(p => p.selected && IsEligible(p.combinationId));
-            var runOperations = settings.platforms.Where(p => settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(p))).ToList();
-            int completed = runOperations.Count(p => p.upload == OperationStatus.Uploaded || p.build == OperationStatus.BuildFailed || p.upload == OperationStatus.UploadFailed || p.upload == OperationStatus.Canceled);
-            PrototypeLayout.DrawPublishFrame(foot,
-                () =>
-                {
-                    GUILayout.Label("Build & Publish · SIMULATED", EditorStyles.boldLabel);
-                    GUILayout.Label("Eligible avatars " + eligible.Count + "   Selected avatars " + selectedAvatars, EditorStyles.miniLabel);
-                    GUILayout.Label("Platform operations " + selectedOperations + " selected   Run " + completed + "/" + runOperations.Count + "   Pending excluded " + pending, EditorStyles.miniLabel);
-                    if (settings.sharedFailurePaused) GUILayout.Label("PAUSED · shared demo failure · Resume in footer", EditorStyles.boldLabel);
-                },
-                () => DrawPublishTable(eligible),
-                () =>
-                {
-                    GUILayout.BeginHorizontal();
-                    if (GUILayout.Button("Targets ▾", EditorStyles.toolbarButton, GUILayout.Width(78))) SelectionMenu();
-                    if (GUILayout.Button("Reset", EditorStyles.toolbarButton, GUILayout.Width(58))) ResetSelections();
-                    if (GUILayout.Button("Failure ▾", EditorStyles.toolbarButton, GUILayout.Width(78))) FailureMenu();
-                    if (GUILayout.Button("Obsolete", EditorStyles.toolbarButton, GUILayout.Width(82))) { settings.showObsolete = !settings.showObsolete; Save("Toggle obsolete uploads"); }
-                    if (GUILayout.Button(followActiveRows ? "Following" : "Follow rows", EditorStyles.toolbarButton, GUILayout.Width(92))) followActiveRows = true;
-                    GUILayout.FlexibleSpace();
-                    if (settings.sharedFailurePaused && GUILayout.Button("Resume demo", GUILayout.Width(112))) { DemoPipeline.ResumeAfterSharedFailure(settings); Save("Resume shared demo run"); }
-                    if (DemoPipeline.HasWork(settings)) { if (GUILayout.Button("Cancel", GUILayout.Width(78))) { DemoPipeline.Cancel(settings); Save("Cancel simulation"); } }
-                    else using (new EditorGUI.DisabledScope(selectedOperations == 0))
-                        if (GUILayout.Button("Run demo", GUILayout.Width(Mathf.Min(150, position.width * .24f)))) StartSimulation();
-                    GUILayout.EndHorizontal();
-                });
-            if (settings.showObsolete) DrawObsolete();
-        }
-        void DrawPublishTable(List<CombinationRecord> eligible)
-        {
-            bool errors = !string.IsNullOrEmpty(settings.errorCombinationId);
-            float listWidth = PrototypeLayout.PublishListWidth(position.width, errors);
-            EditorGUILayout.BeginHorizontal(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            EditorGUILayout.BeginVertical(GUILayout.Width(listWidth), GUILayout.ExpandHeight(true));
-            DrawTable(eligible, listWidth);
-            EditorGUILayout.EndVertical();
-            if (errors)
-            {
-                EditorGUILayout.BeginVertical(GUILayout.Width(position.width - listWidth), GUILayout.ExpandHeight(true));
-                DrawError();
-                EditorGUILayout.EndVertical();
-            }
-            EditorGUILayout.EndHorizontal();
-        }
-        void DrawTable(List<CombinationRecord> eligible, float width)
-        {
-            Rect tableRect = Rect.zero;
-            PrototypeLayout.DrawPublishViewport(viewport => tableRect = viewport);
-            float height = tableRect.height; float totalHeight = eligible.Count * 42;
-            var pointer = Event.current.mousePosition - tableRect.position;
-            bool pointerInsideList = pointer.x >= 0 && pointer.x < width && pointer.y >= 0 && pointer.y < height;
-            if (pointerInsideList && Event.current.type == EventType.ScrollWheel) followActiveRows = false;
-            if (pointerInsideList && pointer.x >= width - 18 && (Event.current.type == EventType.MouseDown || Event.current.type == EventType.MouseDrag)) followActiveRows = false;
-            if (followActiveRows)
-            {
-                int active = eligible.FindIndex(c => settings.platforms.Any(p => p.combinationId == c.id && (p.build == OperationStatus.Queued || p.build == OperationStatus.Building || p.upload == OperationStatus.Queued || p.upload == OperationStatus.Uploading || p.upload == OperationStatus.Verifying)));
-                if (active >= 0)
-                {
-                    float rowTop = active * 42;
-                    if (rowTop < tableScrollY || rowTop + 42 > tableScrollY + height - 34) tableScrollY = Mathf.Clamp(rowTop - Mathf.Max(0, height - 76), 0, Mathf.Max(0, totalHeight - (height - 34)));
-                }
-            }
-            float contentWidth = Mathf.Max(0f, width - 16f); GUI.Box(new Rect(tableRect.x, tableRect.y, contentWidth, 34), GUIContent.none, EditorStyles.toolbar);
-            GUI.Label(new Rect(tableRect.x + 8, tableRect.y, contentWidth * .29f, 22), "Avatar / execution", EditorStyles.boldLabel);
-            var eligibleStates = settings.platforms.Where(s => IsEligible(s.combinationId)).ToList();
-            bool allSelected = eligibleStates.Count > 0 && eligibleStates.All(s => s.selected);
-            bool anySelected = eligibleStates.Any(s => s.selected);
-            EditorGUI.showMixedValue = anySelected && !allSelected;
-            bool nextAll = GUI.Toggle(new Rect(tableRect.x + contentWidth * .30f, tableRect.y + 5, 54, 20), allSelected, "All");
-            EditorGUI.showMixedValue = false;
-            if (nextAll != allSelected) SetAll(nextAll, true);
-            float columnStart = contentWidth * .45f;
-            float columnStep = contentWidth * .1833333f;
-            for (int p = 0; p < Platforms.Length; p++)
-            {
-                float x = tableRect.x + columnStart + p * columnStep; GUI.Label(new Rect(x, tableRect.y, columnStep, 18), PlatformName(Platforms[p]), EditorStyles.boldLabel);
-                var col = settings.platforms.Where(s => s.platform == Platforms[p] && IsEligible(s.combinationId)).ToList();
-                bool all = col.Count > 0 && col.All(s => s.selected); bool any = col.Any(s => s.selected);
-                EditorGUI.showMixedValue = any && !all;
-                bool next = GUI.Toggle(new Rect(x, tableRect.y + 17, columnStep, 16), all, "Column");
-                EditorGUI.showMixedValue = false;
-                if (next != all) SetColumn(Platforms[p], next);
-            }
-            Rect rowViewport = PrototypeLayout.PublishRows(width, height);
-            rowViewport.position += tableRect.position;
-            var scroll = GUI.BeginScrollView(rowViewport, new Vector2(0, tableScrollY), new Rect(0, 0, contentWidth, totalHeight)); tableScrollY = scroll.y;
-            Vector2Int visibleRows = PrototypeLayout.VisiblePublishRows(tableScrollY, position.height, eligible.Count);
-            for (int i = visibleRows.x; i < visibleRows.y; i++) DrawRow(eligible[i], i, contentWidth);
-            GUI.EndScrollView();
-        }
-        void DrawRow(CombinationRecord c, int i, float width)
-        {
-            float y = i * 42; if (i % 2 == 0) EditorGUI.DrawRect(new Rect(0, y, width, 42), new Color(.2f, .2f, .2f, .25f));
-            GUI.Label(new Rect(8, y + 2, width * .29f, 18), settings.DisplayName(c)); GUI.Label(new Rect(8, y + 21, width * .29f, 17), "ID " + c.id.Substring(0, Math.Min(c.id.Length, 12)) + " · BP " + c.blueprintId, EditorStyles.miniLabel);
-            bool row = Platforms.All(p => settings.FindPlatform(c.id, p).selected); bool anyRow = Platforms.Any(p => settings.FindPlatform(c.id, p).selected);
-            EditorGUI.showMixedValue = anyRow && !row;
-            bool nrow = GUI.Toggle(new Rect(width * .30f, y + 8, 54, 22), row, "Row");
-            EditorGUI.showMixedValue = false;
-            if (row != nrow) SetRow(c, nrow);
-            for (int p = 0; p < Platforms.Length; p++)
-            {
-                float step = width * .1833333f, x = width * .45f + p * step; var state = settings.FindPlatform(c.id, Platforms[p]); bool latest = DemoPipeline.Freshness(state) == DemoFreshness.Latest;
-                bool next = GUI.Toggle(new Rect(x, y + 1, step, 19), state.selected, "Select"); if (next != state.selected) SelectOne(state, next, latest);
-                string status = OperationLabel(state) + " / " + DemoPipeline.Freshness(state) + " · DEMO";
-                if (GUI.Button(new Rect(x, y + 21, Mathf.Max(56, step - 3), 17), status, EditorStyles.miniButton) && (state.build == OperationStatus.BuildFailed || state.upload == OperationStatus.UploadFailed)) { settings.errorCombinationId = c.id; settings.errorPlatform = Platforms[p]; }
-                if (state.build == OperationStatus.Building || state.upload == OperationStatus.Uploading) EditorGUI.ProgressBar(new Rect(x + step - 21, y + 4, 19, 12), state.progress, "");
-            }
-        }
-        static string OperationLabel(PlatformRecord state)
-        {
-            if (state.upload == OperationStatus.Verifying) return "Verifying";
-            if (state.upload == OperationStatus.UploadFailed) return "Upload failed";
-            if (state.build == OperationStatus.BuildFailed) return "Build failed";
-            if (state.upload == OperationStatus.Uploaded) return "Uploaded";
-            if (state.upload == OperationStatus.Uploading) return "Uploading";
-            if (state.build == OperationStatus.Building) return "Building";
-            if (state.build == OperationStatus.Canceled || state.upload == OperationStatus.Canceled) return "Canceled";
-            if (state.build == OperationStatus.Queued || state.upload == OperationStatus.Queued) return "Queued";
-            if (state.build == OperationStatus.Built) return "Built";
-            return "Not started";
-        }
-        void SelectOne(PlatformRecord s, bool value, bool latest)
-        {
-            if (!value) { s.selected = false; Save("Deselect platform"); return; }
-            if (latest) { int choice = EditorUtility.DisplayDialogComplex("Latest target warning · DEMO (1)", "This target is marked Latest in demo state. This prototype cannot verify a remote version.", "Select all", "Cancel", "Select non-latest only"); if (choice != 0) return; }
-            s.selected = true; s.selectionOverridden = true; Save("Select platform");
-        }
-        void SetRow(CombinationRecord c, bool value)
-        {
-            var states = Platforms.Select(p => settings.FindPlatform(c.id, p)).ToList(); int choice = value ? WarnForLatest(states) : 0;
-            if (choice == 1) return;
-            DemoPipeline.SetSelections(states, value, choice == 2); Save("Select row");
-        }
-        void SetColumn(UploadPlatform platform, bool value)
-        {
-            var rows = settings.platforms.Where(s => s.platform == platform && IsEligible(s.combinationId)).ToList();
-            int choice = value ? WarnForLatest(rows) : 0;
-            if (choice == 1) return;
-            DemoPipeline.SetSelections(rows, value, choice == 2); Save("Select column");
-        }
-        void SelectionMenu()
-        {
-            var m = new GenericMenu(); m.AddItem(new GUIContent("Whole table / Select all"), false, () => SetAll(true, true)); m.AddItem(new GUIContent("Whole table / Non-latest only"), false, SelectNonLatest); m.AddItem(new GUIContent("Whole table / Clear"), false, () => SetAll(false, false)); m.ShowAsContext();
-        }
-        void SelectNonLatest()
-        {
-            var states = settings.platforms.Where(s => IsEligible(s.combinationId));
-            DemoPipeline.SetSelections(states, true, true); Save("Select non-latest targets");
-        }
-        void SetAll(bool value, bool warn)
-        {
-            var rows = settings.platforms.Where(s => IsEligible(s.combinationId)).ToList(); int choice = value && warn ? WarnForLatest(rows) : 0;
-            if (choice == 1) return;
-            DemoPipeline.SetSelections(rows, value, choice == 2); Save("Select table targets");
-        }
-        int WarnForLatest(IEnumerable<PlatformRecord> states)
-        {
-            int count = DemoPipeline.CountNewLatestSelections(states);
-            if (count == 0) return 0;
-            return EditorUtility.DisplayDialogComplex("Latest targets warning · DEMO (" + count + ")", count + " newly selected target(s) are marked Latest in demo state. This is not a remote version check.", "Select all", "Cancel", "Non-latest only");
-        }
-        void ResetSelections() { foreach (var s in settings.platforms) { s.selected = DemoPipeline.Freshness(s) != DemoFreshness.Latest || s.build == OperationStatus.BuildFailed || s.upload == OperationStatus.UploadFailed; s.selectionOverridden = false; } Save("Reset recommendations"); }
-        void FailureMenu()
-        {
-            var menu = new GenericMenu();
-            menu.AddItem(new GUIContent("Inject next build failure"), false, () => { settings.failNextBuild = true; settings.failNextUpload = settings.failNextSharedFailure = false; Save("Arm demo build failure"); });
-            menu.AddItem(new GUIContent("Inject next upload failure"), false, () => { settings.failNextUpload = true; settings.failNextBuild = settings.failNextSharedFailure = false; Save("Arm demo upload failure"); });
-            menu.AddItem(new GUIContent("Inject next shared pipeline pause"), false, () => { settings.failNextSharedFailure = true; settings.failNextBuild = settings.failNextUpload = false; Save("Arm shared demo failure"); });
-            menu.AddItem(new GUIContent("Clear failure injection"), false, () => { settings.failNextBuild = settings.failNextUpload = settings.failNextSharedFailure = false; Save("Clear demo failure injection"); });
-            menu.ShowAsContext();
-        }
-        void StartSimulation(bool retryOnly = false)
-        {
-            if (DemoPipeline.HasWork(settings)) return;
-            settings.runPlatformKeys.Clear();
-            var ids = settings.platforms.Where(s => s.selected && IsEligible(s.combinationId)).Select(s => s.combinationId).Distinct().ToList();
-            foreach (var id in ids)
-            {
-                var c = settings.FindCombination(id); if (c == null) continue;
-                DemoPipeline.Queue(settings, c, !retryOnly, retryOnly);
-            }
-            foreach (var state in settings.platforms.Where(s => s.selected && IsEligible(s.combinationId) && s.upload != OperationStatus.Uploaded && !string.IsNullOrEmpty(s.attemptId)))
-                if (!settings.runPlatformKeys.Contains(DemoPipeline.RunPlatformKey(state))) settings.runPlatformKeys.Add(DemoPipeline.RunPlatformKey(state));
-            var unfinished = settings.platforms.Where(s => s.selected && IsEligible(s.combinationId) && s.upload != OperationStatus.Uploaded).ToList();
-            if (settings.failNextBuild)
-            {
-                var target = unfinished.FirstOrDefault(s => s.build == OperationStatus.Queued);
-                if (target != null) target.injectBuildFailure = true;
-                settings.failNextBuild = false;
-            }
-            else if (!retryOnly && settings.failNextUpload)
-            {
-                var target = unfinished.FirstOrDefault(s => s.build == OperationStatus.Built && s.upload == OperationStatus.Queued) ?? unfinished.FirstOrDefault(s => s.build == OperationStatus.Queued);
-                if (target != null) target.injectUploadFailure = true;
-                settings.failNextUpload = false;
-            }
-            if (!retryOnly && settings.failNextSharedFailure && DemoPipeline.HasWork(settings))
-            {
-                DemoPipeline.PauseForSharedFailure(settings);
-                settings.failNextSharedFailure = false;
-            }
-            Save("Run simulated pipeline");
-        }
-        void DrawError()
-        {
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            errorDetailScroll = EditorGUILayout.BeginScrollView(errorDetailScroll, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            GUILayout.Label("Error details · DEMO", EditorStyles.boldLabel); var s = settings.FindPlatform(settings.errorCombinationId, settings.errorPlatform);
-            if (s != null)
-            {
-                GUILayout.Label(settings.DisplayName(settings.FindCombination(s.combinationId)) + " / " + PlatformName(s.platform)); GUILayout.Label("Failed stage: " + (s.build == OperationStatus.BuildFailed ? "Build" : "Upload"));
-                errorScroll = EditorGUILayout.BeginScrollView(errorScroll, GUILayout.Height(75)); GUILayout.Label(s.error, EditorStyles.wordWrappedLabel); EditorGUILayout.EndScrollView();
-                var related = AvatarPresetSettings.Resolve(s.errorTargetId);
-                GUILayout.Label("Related target: " + (related ? related.name : "not identifiable in demo"), EditorStyles.miniLabel);
-                using (new EditorGUI.DisabledScope(!related))
-                    if (GUILayout.Button("Select related source object")) Selection.activeGameObject = related;
-                bool rawLogWasShown = showRawLog;
-                showRawLog = EditorGUILayout.Foldout(rawLogWasShown, "Raw log", true);
-                if (rawLogWasShown) { errorScroll = EditorGUILayout.BeginScrollView(errorScroll, GUILayout.Height(70)); GUILayout.TextArea(s.rawLog); EditorGUILayout.EndScrollView(); }
-                if (GUILayout.Button("Copy raw log")) EditorGUIUtility.systemCopyBuffer = s.rawLog; if (GUILayout.Button("Show raw log")) EditorUtility.DisplayDialog("Raw demo log", s.rawLog, "Close");
-                GUILayout.Label("Retry keeps confirmed successful upload stages and requeues only unfinished work.", EditorStyles.wordWrappedMiniLabel);
-                using (new EditorGUI.DisabledScope(DemoPipeline.HasWork(settings)))
-                    if (GUILayout.Button("Retry failed / unfinished")) StartSimulation(true);
-            }
-            if (GUILayout.Button("Previous error")) NavigateError(-1); if (GUILayout.Button("Next error")) NavigateError(1); if (GUILayout.Button("Close")) settings.errorCombinationId = "";
-            EditorGUILayout.EndScrollView();
-            EditorGUILayout.EndVertical();
-        }
-        void NavigateError(int dir)
-        {
-            var failed = settings.platforms.Where(s => s.build == OperationStatus.BuildFailed || s.upload == OperationStatus.UploadFailed).ToList(); if (failed.Count == 0) return;
-            int at = failed.FindIndex(s => s.combinationId == settings.errorCombinationId && s.platform == settings.errorPlatform); var n = failed[(at + dir + failed.Count) % failed.Count]; settings.errorCombinationId = n.combinationId; settings.errorPlatform = n.platform;
-        }
-        bool IsEligible(string id) { var combination = settings.FindCombination(id); return combination != null && combination.wasPresent && combination.decision == CombinationDecision.Enabled; }
-        void DrawObsolete()
-        {
-            var rect = new Rect(position.width * .14f, position.height * .2f, position.width * .72f, position.height * .58f);
-            GUI.Window(83452, rect, id =>
-            {
-                GUILayout.Label("Tool-managed obsolete uploads · DEMO", EditorStyles.boldLabel);
-                foreach (var item in settings.obsoleteUploads.ToList())
-                {
-                    EditorGUILayout.BeginHorizontal(EditorStyles.helpBox); EditorGUILayout.LabelField(item.name + " / " + item.platform + " / " + item.blueprintId + " / " + item.state);
-                    if (GUILayout.Button("Delete mock upload…", GUILayout.Width(140)) && EditorUtility.DisplayDialog("Delete mock upload?", "Remove this local demo record? No remote deletion occurs.", "Delete demo record", "Cancel")) { settings.obsoleteUploads.Remove(item); Save("Delete obsolete demo upload"); }
-                    EditorGUILayout.EndHorizontal();
-                }
-                if (settings.obsoleteUploads.Count == 0) EditorGUILayout.HelpBox("No obsolete demo uploads.", MessageType.Info); if (GUILayout.Button("Close")) { settings.showObsolete = false; Save("Close obsolete uploads"); }
-            }, "Obsolete upload management");
-        }
         void TogglePreview(CombinationRecord c)
         {
             if (previewOpen) { ClosePreview(); return; }

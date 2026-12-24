@@ -115,11 +115,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             choices.options.Remove(b);
             CombinationEngine.Reconcile(settings);
             Assert.That(record.wasPresent, Is.False);
-            Assert.That(settings.obsoleteUploads.Count, Is.EqualTo(1));
+            Assert.That(settings.deletions.Count(x => x.combinationId == record.id), Is.EqualTo(1));
+            var removedDeletion = settings.deletions.Single(x => x.combinationId == record.id);
+            Assert.That(removedDeletion.reason, Is.EqualTo(DeletionReason.CombinationRemoved));
+            Assert.That(removedDeletion.selected, Is.False, "A disappeared combination starts with deletion unselected.");
             choices.options.Add(b);
             CombinationEngine.Reconcile(settings);
             Assert.That(record.wasPresent, Is.True);
             Assert.That(record.decision, Is.EqualTo(CombinationDecision.Pending));
+            Assert.That(PublishMatrixProjection.BuildSelectionRows(settings).Any(x => x.isDeletion && x.combinationId == record.id), Is.False,
+                "Pending combinations never produce deletion rows.");
             Assert.That(record.recommendedEnabled, Is.False);
             Assert.That(record.confirmedBefore, Is.True);
             Assert.That(record.blueprintId, Is.EqualTo("DEMO-history"));
@@ -144,7 +149,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             CombinationEngine.RestoreHistoricalNames(settings, historicalNames);
             Assert.That(record.wasPresent, Is.False);
             Assert.That(record.historicalName, Is.EqualTo("Formal"));
-            Assert.That(settings.obsoleteUploads.Single(x => x.combinationId == record.id).name, Is.EqualTo("Formal"));
+            Assert.That(settings.deletions.Single(x => x.combinationId == record.id).historicalName, Is.EqualTo("Formal"));
         }
 
         [Test]
@@ -785,17 +790,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public void PublishListKeepsFixedHeaderAndVirtualizedRows(float width, float height)
         {
             var rowViewport = PrototypeLayout.PublishRows(width, height);
-            Assert.That(rowViewport.y, Is.EqualTo(34));
+            Assert.That(rowViewport.y, Is.EqualTo(38));
             Assert.That(rowViewport.yMax, Is.EqualTo(height));
-            float splitListWidth = PrototypeLayout.PublishListWidth(width, true);
-            Assert.That(splitListWidth, Is.LessThanOrEqualTo(width));
-            Assert.That(width - splitListWidth, Is.GreaterThanOrEqualTo(250), "Error details retain at least a 250 px panel at the supported minimum width.");
-            var visibleRows = PrototypeLayout.VisiblePublishRows(420, rowViewport.height, 500);
-            Assert.That(visibleRows.x, Is.EqualTo(10));
-            Assert.That(visibleRows.y, Is.EqualTo(Mathf.CeilToInt((420f + rowViewport.height) / 42f)));
+            var heights = Enumerable.Repeat(68f, 500).ToArray();
+            var visibleRows = PrototypeLayout.VisiblePublishRows(420, rowViewport.height, heights);
+            Assert.That(visibleRows.x, Is.EqualTo(6));
+            Assert.That(visibleRows.y, Is.EqualTo(Mathf.CeilToInt((420f + rowViewport.height) / 68f)));
             Assert.That(visibleRows.x, Is.InRange(0, 500));
             Assert.That(visibleRows.y, Is.InRange(visibleRows.x, 500));
             Assert.That(visibleRows.y - visibleRows.x, Is.LessThan(500), "Only rows intersecting the expanding table viewport are drawn.");
+            Assert.That(PrototypeLayout.PublishRowTop(heights, visibleRows.x), Is.EqualTo(visibleRows.x * 68f));
         }
 
         [Test]
@@ -966,7 +970,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
-        public void ConfigurationChangeMarksLatestAsUpdateWithoutOverwritingManualSelection()
+        public void ConfigurationChangeMarksLatestAsChangedWithoutOverwritingManualSelection()
         {
             CombinationEngine.Reconcile(settings);
             var platformRecords = settings.platforms.Take(3).ToArray();
@@ -978,9 +982,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             platformRecords[2].selected = false; platformRecords[2].selectionOverridden = false;
             DemoPipeline.MarkConfigurationChanged(settings);
             Assert.That(platformRecords[0].upload, Is.EqualTo(OperationStatus.Uploaded));
-            Assert.That(platformRecords[0].freshness, Is.EqualTo(DemoFreshness.Update));
+            Assert.That(platformRecords[0].freshness, Is.EqualTo(DemoFreshness.Changed));
             Assert.That(platformRecords[0].selected, Is.True);
-            Assert.That(platformRecords[1].freshness, Is.EqualTo(DemoFreshness.Update));
+            Assert.That(platformRecords[1].freshness, Is.EqualTo(DemoFreshness.Changed));
             Assert.That(platformRecords[1].selected, Is.False);
             Assert.That(platformRecords[2].freshness, Is.EqualTo(DemoFreshness.Unknown));
             Assert.That(platformRecords[2].selected, Is.True);
