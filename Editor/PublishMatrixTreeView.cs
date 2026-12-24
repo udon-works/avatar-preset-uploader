@@ -41,6 +41,7 @@ namespace UdonWorks.AvatarPresetUploader
             this.manualScroll = manualScroll;
             this.requestRepaint = requestRepaint;
             rowHeight = EditorGUIUtility.singleLineHeight + EditorGUIUtility.standardVerticalSpacing * 2f;
+            cellMargin = 0f;
             showAlternatingRowBackgrounds = true;
             showBorder = true;
             Reload();
@@ -141,6 +142,13 @@ namespace UdonWorks.AvatarPresetUploader
         protected override void RowGUI(RowGUIArgs args)
         {
             var item = (PublishMatrixItem)args.item;
+            Event current = Event.current;
+            if (current.type == EventType.MouseDown && current.button == 0 && args.rowRect.Contains(current.mousePosition))
+            {
+                SelectionClick(item, false);
+                SetFocus();
+            }
+
             var cellRects = new Rect[4];
             var visible = new bool[4];
             for (int visibleIndex = 0; visibleIndex < args.GetNumVisibleColumns(); visibleIndex++)

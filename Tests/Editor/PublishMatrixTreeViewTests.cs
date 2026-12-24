@@ -135,6 +135,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return null;
                 Assert.That(rows[0].platforms[0].selected, Is.True,
                     "TreeView row selection must leave the native cell toggle click actionable.");
+                Assert.That(window.tree.IsKeySelected("row-0"), Is.True,
+                    "Clicking a native cell toggle also selects its TreeView row.");
 
                 window.tree.SelectAndFrameKey("row-0");
                 Assert.That(window.tree.IsKeySelected("row-0"), Is.True,
@@ -171,6 +173,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Vector2 namePoint = new Vector2(window.headerRects[0].xMin + 72f, firstRow.center.y);
                 yield return SendMouse(window, EventType.MouseDown, namePoint);
                 yield return SendMouse(window, EventType.MouseUp, namePoint);
+                Assert.That(window.tree.IsKeySelected("focus-0"), Is.True,
+                    "A pointer click selects the TreeView row before keyboard navigation.");
                 window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.DownArrow });
                 yield return null;
                 Assert.That(window.tree.IsKeySelected("focus-1"), Is.True,
