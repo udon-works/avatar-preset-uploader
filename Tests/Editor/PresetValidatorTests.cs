@@ -785,23 +785,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(AvatarPresetSettings.SetPendingRecommendation(pending, true), Is.False, "Confirmed decisions are not recommendation controls.");
         }
 
-        [TestCase(620f, 440f)]
-        [TestCase(1200f, 800f)]
-        public void PublishListKeepsFixedHeaderAndVirtualizedRows(float width, float height)
-        {
-            var rowViewport = PrototypeLayout.PublishRows(width, height);
-            Assert.That(rowViewport.y, Is.EqualTo(38));
-            Assert.That(rowViewport.yMax, Is.EqualTo(height));
-            var heights = Enumerable.Repeat(68f, 500).ToArray();
-            var visibleRows = PrototypeLayout.VisiblePublishRows(420, rowViewport.height, heights);
-            Assert.That(visibleRows.x, Is.EqualTo(6));
-            Assert.That(visibleRows.y, Is.EqualTo(Mathf.CeilToInt((420f + rowViewport.height) / 68f)));
-            Assert.That(visibleRows.x, Is.InRange(0, 500));
-            Assert.That(visibleRows.y, Is.InRange(visibleRows.x, 500));
-            Assert.That(visibleRows.y - visibleRows.x, Is.LessThan(500), "Only rows intersecting the expanding table viewport are drawn.");
-            Assert.That(PrototypeLayout.PublishRowTop(heights, visibleRows.x), Is.EqualTo(visibleRows.x * 68f));
-        }
-
         [Test]
         public void DurableFilterAndPresentationStateSurvivesUnitySerialization()
         {

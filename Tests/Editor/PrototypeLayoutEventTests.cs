@@ -110,13 +110,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                             }
                             if (Event.current.type == EventType.Repaint) publishHeaderRect = GUILayoutUtility.GetLastRect();
                         },
-                        () => PrototypeLayout.DrawPublishViewport(tableRect =>
+                        () =>
                         {
+                            Rect tableRect = GUILayoutUtility.GetRect(0f, 0f,
+                                GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
                             publishTableDraws++;
                             contentRect = tableRect;
                             publishTableHeight = tableRect.height;
                             GUI.Label(tableRect, "Table viewport");
-                        }),
+                        },
                         () =>
                         {
                             publishFooterDraws++;
@@ -372,17 +374,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         [TestCase(620f)]
         [TestCase(750f)]
         [TestCase(1200f)]
-        public void PublishColumnsStayInsideTheMatrixAtNarrowAndNormalWidths(float windowWidth)
+        public void PublishIdPopupStaysInsideEditorAtSupportedWidths(float windowWidth)
         {
-            float contentWidth = PrototypeLayout.CombinationViewportContentWidth(windowWidth - 20f, 16f);
-            float nameWidth = PrototypeLayout.PublishNameColumnWidth(contentWidth);
-            float platformWidth = PrototypeLayout.PublishPlatformColumnWidth(contentWidth, nameWidth);
-            float platformStart = nameWidth + 58f;
-
-            Assert.That(nameWidth, Is.GreaterThan(0f));
-            Assert.That(platformWidth, Is.GreaterThanOrEqualTo(32f));
-            Assert.That(platformStart + platformWidth * 3f + 3f, Is.LessThanOrEqualTo(contentWidth + .01f),
-                "Avatar, identity, and all platform columns must not overlap or clip at the supported widths.");
             float popupWidth = PublishIdsPopup.WidthForAvailable(windowWidth);
             float popupX = PrototypeLayout.ClampPublishPopupX(windowWidth - 24f, 0f, windowWidth, popupWidth);
             Assert.That(popupX, Is.GreaterThanOrEqualTo(8f));

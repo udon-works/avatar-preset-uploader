@@ -566,26 +566,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
-        public void VariableRowsUseSharedOffsetsForWrappingAndVirtualizationAtNarrowWidths()
+        public void ErrorPaneClampingPreservesPreferredHeightAtNormalAndShortSizes()
         {
-            var heights = new[] { 68f, 104f, 68f, 140f, 80f };
-            var offsets = PrototypeLayout.PublishRowOffsets(heights);
-            Assert.That(PrototypeLayout.PublishRowsHeight(heights), Is.EqualTo(460f));
-            Assert.That(PrototypeLayout.PublishRowTop(heights, 3), Is.EqualTo(240f));
-            Assert.That(PrototypeLayout.PublishOffsetHeight(offsets), Is.EqualTo(460f));
-            Assert.That(PrototypeLayout.PublishRowTopFromOffsets(offsets, 3), Is.EqualTo(240f));
-            Assert.That(PrototypeLayout.VisiblePublishRowsFromOffsets(0f, 68f, offsets), Is.EqualTo(new Vector2Int(0, 1)));
-            Assert.That(PrototypeLayout.VisiblePublishRowsFromOffsets(68f, 104f, offsets), Is.EqualTo(new Vector2Int(1, 2)));
-            Assert.That(PrototypeLayout.VisiblePublishRowsFromOffsets(240f, 140f, offsets), Is.EqualTo(new Vector2Int(3, 4)));
-            Assert.That(PrototypeLayout.VisiblePublishRowsFromOffsets(-100f, 30f, offsets), Is.EqualTo(new Vector2Int(0, 1)));
-            Assert.That(PrototypeLayout.VisiblePublishRowsFromOffsets(1000f, 50f, offsets), Is.EqualTo(new Vector2Int(5, 5)));
-
-            const string wrappedName = "A long wrapped avatar name that must stay inside the row";
-            float narrowNameHeight = DeterministicWrappedNameHeight(wrappedName, 126f);
-            float wideNameHeight = DeterministicWrappedNameHeight(wrappedName, 260f);
-            Assert.That(narrowNameHeight, Is.GreaterThan(wideNameHeight));
-            Assert.That(PrototypeLayout.PublishRowHeight(narrowNameHeight, 68f, 68f), Is.EqualTo(Mathf.Max(68f, narrowNameHeight + 27f)));
-
             float savedPreference = 210f;
             Assert.That(PrototypeLayout.ClampPublishPaneHeight(savedPreference, 320f), Is.EqualTo(savedPreference));
             Assert.That(PrototypeLayout.ClampPublishPaneHeight(savedPreference, 180f), Is.EqualTo(84f));
@@ -639,14 +621,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             settings.combinations.Add(combination);
             settings.EnsurePlatformRecords(id);
             return combination;
-        }
-
-        static float DeterministicWrappedNameHeight(string text, float width)
-        {
-            const float averageCharacterWidth = 7f;
-            const float lineHeight = 18f;
-            int lines = Mathf.Max(1, Mathf.CeilToInt((text ?? "").Length * averageCharacterWidth / Mathf.Max(1f, width)));
-            return lines * lineHeight;
         }
 
         static void RunToCompletion(AvatarPresetSettings settings, int ticks)

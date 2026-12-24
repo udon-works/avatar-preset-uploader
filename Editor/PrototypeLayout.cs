@@ -6,9 +6,6 @@ namespace UdonWorks.AvatarPresetUploader
 {
     public static class PrototypeLayout
     {
-        static GUIStyle publishFrameToolbarStyle;
-        static bool publishFrameToolbarStyleIsProSkin;
-
         public const float CombinationFilterDividerWidth = 6f;
         public const float PendingReviewPadding = 6f;
         public const float PendingReviewContentOffset = PendingReviewPadding * 2f;
@@ -236,55 +233,12 @@ namespace UdonWorks.AvatarPresetUploader
         public static void DrawPublishFrame(Action drawHeader, Action drawTable, Action drawFooter)
         {
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            EditorGUILayout.BeginVertical(PublishFrameToolbarStyle(), GUILayout.ExpandWidth(true));
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
             drawHeader();
             EditorGUILayout.EndVertical();
             drawTable();
-            EditorGUILayout.BeginVertical(PublishFrameToolbarStyle(), GUILayout.ExpandWidth(true));
             drawFooter();
             EditorGUILayout.EndVertical();
-            EditorGUILayout.EndVertical();
-        }
-
-        static GUIStyle PublishFrameToolbarStyle()
-        {
-            bool isProSkin = EditorGUIUtility.isProSkin;
-            if (publishFrameToolbarStyle == null || publishFrameToolbarStyleIsProSkin != isProSkin)
-            {
-                // Keep the toolbar skin and padding while allowing wrapped frame contents to determine height.
-                publishFrameToolbarStyle = new GUIStyle(EditorStyles.toolbar)
-                {
-                    fixedHeight = 0f,
-                    stretchHeight = false
-                };
-                publishFrameToolbarStyleIsProSkin = isProSkin;
-            }
-            return publishFrameToolbarStyle;
-        }
-
-        public static void DrawPublishViewport(Action<Rect> drawContents)
-        {
-            Rect viewport = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            drawContents(viewport);
-        }
-
-        public static Rect PublishRows(float width, float height)
-        {
-            const float fixedHeaderHeight = 38;
-            return new Rect(0, fixedHeaderHeight, width, Mathf.Max(0, height - fixedHeaderHeight));
-        }
-
-        public static float PublishNameColumnWidth(float contentWidth)
-        {
-            float maximum = Mathf.Min(270f, Mathf.Max(112f, contentWidth - 235f));
-            return Mathf.Clamp(contentWidth * .34f, Mathf.Min(112f, maximum), maximum);
-        }
-
-        public static float PublishPlatformColumnWidth(float contentWidth, float nameWidth)
-        {
-            const float platformStartChrome = 58f;
-            const float rightChrome = 3f;
-            return Mathf.Max(32f, (contentWidth - nameWidth - platformStartChrome - rightChrome) / 3f);
         }
 
         public static float ClampPublishPopupX(float anchorX, float windowX, float windowWidth,
@@ -293,65 +247,6 @@ namespace UdonWorks.AvatarPresetUploader
             float minimum = windowX + Mathf.Max(0f, margin);
             float maximum = windowX + Mathf.Max(0f, windowWidth - popupWidth - margin);
             return Mathf.Clamp(anchorX, minimum, Mathf.Max(minimum, maximum));
-        }
-
-        public static Vector2Int VisiblePublishRows(float scrollY, float viewportHeight, float[] rowHeights)
-        {
-            return VisibleGridRows(scrollY, viewportHeight, rowHeights);
-        }
-
-        public static float PublishRowTop(float[] rowHeights, int row) => GridRowTop(rowHeights, row);
-
-        public static float PublishRowsHeight(float[] rowHeights) => GridRowsHeight(rowHeights);
-
-        public static float[] PublishRowOffsets(float[] rowHeights)
-        {
-            int count = rowHeights == null ? 0 : rowHeights.Length;
-            var offsets = new float[count + 1];
-            for (int index = 0; index < count; index++) offsets[index + 1] = offsets[index] + Mathf.Max(0f, rowHeights[index]);
-            return offsets;
-        }
-
-        public static float PublishOffsetHeight(float[] rowOffsets)
-        {
-            return rowOffsets == null || rowOffsets.Length == 0 ? 0f : rowOffsets[rowOffsets.Length - 1];
-        }
-
-        public static float PublishRowTopFromOffsets(float[] rowOffsets, int row)
-        {
-            if (rowOffsets == null || rowOffsets.Length <= 1) return 0f;
-            return rowOffsets[Mathf.Clamp(row, 0, rowOffsets.Length - 1)];
-        }
-
-        public static Vector2Int VisiblePublishRowsFromOffsets(float scrollY, float viewportHeight, float[] rowOffsets)
-        {
-            if (rowOffsets == null || rowOffsets.Length <= 1) return Vector2Int.zero;
-            int count = rowOffsets.Length - 1;
-            float start = Mathf.Max(0f, scrollY);
-            float end = start + Mathf.Max(0f, viewportHeight);
-            int low = 0;
-            int high = count;
-            while (low < high)
-            {
-                int middle = low + (high - low) / 2;
-                if (rowOffsets[middle + 1] <= start) low = middle + 1;
-                else high = middle;
-            }
-            int first = low;
-            low = 0;
-            high = count;
-            while (low < high)
-            {
-                int middle = low + (high - low) / 2;
-                if (rowOffsets[middle] < end) low = middle + 1;
-                else high = middle;
-            }
-            return new Vector2Int(first, Mathf.Max(first, low));
-        }
-
-        public static float PublishRowHeight(float wrappedNameHeight, float minimumHeight, float operationContentHeight)
-        {
-            return Mathf.Max(minimumHeight, Mathf.Max(wrappedNameHeight + 27f, operationContentHeight));
         }
 
         public static float ClampPublishPaneHeight(float preferredHeight, float availableHeight,

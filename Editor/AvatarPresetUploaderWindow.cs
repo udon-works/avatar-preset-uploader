@@ -14,9 +14,7 @@ namespace UdonWorks.AvatarPresetUploader
         const string SettingsPath = "Assets/AvatarPresetUploader/AvatarPresetUploaderSettings.asset";
         AvatarPresetSettings settings;
         int tab;
-        Vector2 configureScroll, filterScroll, combinationsScroll, errorDetailScroll;
-        float tableScrollY;
-        bool showRawLog, followActiveRows = true;
+        Vector2 configureScroll, filterScroll, combinationsScroll;
         readonly Dictionary<string, bool> showAllGroups = new Dictionary<string, bool>();
         readonly Dictionary<string, string> groupSearch = new Dictionary<string, string>();
         readonly HashSet<string> collapsedConfigureGroups = new HashSet<string>();
