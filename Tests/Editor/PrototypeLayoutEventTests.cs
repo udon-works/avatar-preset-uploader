@@ -510,6 +510,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(PrototypeLayout.VisibleGridRows(76f, 61f, rowHeights), Is.EqualTo(new Vector2Int(1, 2)));
             Assert.That(PrototypeLayout.VisibleGridRows(137f, 126f, rowHeights), Is.EqualTo(new Vector2Int(2, 3)));
             Assert.That(PrototypeLayout.VisibleGridRows(-300f, 100f, rowHeights), Is.EqualTo(new Vector2Int(0, 0)));
+            Assert.That(PrototypeLayout.VisibleGridRows(-32f, 100f, rowHeights), Is.EqualTo(new Vector2Int(0, 1)));
             Assert.That(PrototypeLayout.VisibleGridRows(400f, 100f, rowHeights), Is.EqualTo(new Vector2Int(3, 3)));
             Assert.That(PrototypeLayout.GridRowHeights(Array.Empty<float>(), 2, 6f), Is.Empty);
         }

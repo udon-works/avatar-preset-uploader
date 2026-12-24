@@ -62,6 +62,42 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         }
 
         [Test]
+        public void RemovedPendingPublishedCombinationCreatesOneDeletionAndRetainsHistory()
+        {
+            var combination = AddCombination("removed-pending", CombinationDecision.Pending, false,
+                "bp-pending-removed", "Pending avatar history");
+            combination.nameOverride = "";
+            combination.blueprintHistory.Add("bp-older");
+            settings.FindPlatform(combination.id, UploadPlatform.Android).upload = OperationStatus.Uploaded;
+            foreach (var platform in AvatarPresetSettings.AllPlatforms)
+                settings.obsoleteUploads.Add(new ObsoleteUpload
+                {
+                    combinationId = combination.id,
+                    blueprintId = combination.blueprintId,
+                    name = "Pending avatar history",
+                    platform = platform
+                });
+
+            var rows = PublishMatrixProjection.BuildSelectionRows(settings);
+
+            Assert.That(rows, Has.Count.EqualTo(1));
+            Assert.That(rows.Single().isDeletion, Is.True);
+            Assert.That(rows.Single().deletion.reason, Is.EqualTo(DeletionReason.CombinationRemoved));
+            Assert.That(rows.Single().deletion.blueprintId, Is.EqualTo("bp-pending-removed"));
+            Assert.That(rows.Single().deletion.historicalName, Is.EqualTo("Pending avatar history"));
+            Assert.That(settings.deletions.Count(x => x.combinationId == combination.id &&
+                x.blueprintId == "bp-pending-removed"), Is.EqualTo(1));
+            Assert.That(combination.historicalName, Is.EqualTo("Pending avatar history"));
+            Assert.That(combination.blueprintHistory, Does.Contain("bp-older"));
+            Assert.That(settings.obsoleteUploads, Is.Empty);
+
+            PublishMatrixProjection.SetRowSelection(rows.Single(), true, false);
+            DemoPipeline.QueueDeletion(settings,
+                new[] { AvatarPresetSettings.DeletionKey(combination.id, "bp-pending-removed") });
+            Assert.That(rows.Single().deletion.status, Is.EqualTo(DeletionStatus.Queued));
+        }
+
+        [Test]
         public void EnabledLegacyObsoleteBlueprintMovesToHistoryWithoutCreatingDeletion()
         {
             var combination = AddCombination("reenabled", CombinationDecision.Enabled, true, "bp-current", "Re-enabled avatar");
@@ -194,7 +230,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var latest = settings.FindPlatform("enabled", UploadPlatform.Windows);
             latest.freshness = DemoFreshness.Latest;
             latest.selected = false;
-            settings.FindPlatform("enabled", UploadPlatform.Android).selected = false;
+            var android = settings.FindPlatform("enabled", UploadPlatform.Android);
+            android.selected = false;
+            android.selectionOverridden = true;
             var removed = settings.EnsureDeletionRecord("removed", "bp-removed", "Removed", DeletionReason.CombinationRemoved);
             var rows = PublishMatrixProjection.BuildSelectionRows(settings);
             var plan = PublishMatrixProjection.CreateWholeSelectionPlan(rows, true);
@@ -204,16 +242,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
             Assert.That(plan.Apply(false, false, false), Is.False, "Canceling deletion confirmation applies nothing.");
             Assert.That(latest.selected, Is.False);
-            Assert.That(settings.FindPlatform("enabled", UploadPlatform.Android).selected, Is.False);
+            Assert.That(android.selected, Is.False);
             Assert.That(removed.selected, Is.False);
             Assert.That(plan.Apply(true, true, false), Is.False, "Canceling the aggregate Latest warning applies nothing.");
             Assert.That(latest.selected, Is.False);
-            Assert.That(settings.FindPlatform("enabled", UploadPlatform.Android).selected, Is.False);
+            Assert.That(android.selected, Is.False);
             Assert.That(removed.selected, Is.False);
 
             Assert.That(plan.Apply(true, false, true), Is.True);
             Assert.That(latest.selected, Is.False, "Select non-latest only preserves the Latest target as unselected.");
-            Assert.That(settings.FindPlatform("enabled", UploadPlatform.Android).selected, Is.True);
+            Assert.That(android.selected, Is.True);
             Assert.That(removed.selected, Is.True);
         }
 
@@ -493,10 +531,9 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             Assert.That(PrototypeLayout.VisiblePublishRowsFromOffsets(-100f, 30f, offsets), Is.EqualTo(new Vector2Int(0, 1)));
             Assert.That(PrototypeLayout.VisiblePublishRowsFromOffsets(1000f, 50f, offsets), Is.EqualTo(new Vector2Int(5, 5)));
 
-            float narrowNameHeight = EditorStyles.wordWrappedLabel.CalcHeight(
-                new GUIContent("A long wrapped avatar name that must stay inside the row"), 126f);
-            float wideNameHeight = EditorStyles.wordWrappedLabel.CalcHeight(
-                new GUIContent("A long wrapped avatar name that must stay inside the row"), 260f);
+            const string wrappedName = "A long wrapped avatar name that must stay inside the row";
+            float narrowNameHeight = DeterministicWrappedNameHeight(wrappedName, 126f);
+            float wideNameHeight = DeterministicWrappedNameHeight(wrappedName, 260f);
             Assert.That(narrowNameHeight, Is.GreaterThan(wideNameHeight));
             Assert.That(PrototypeLayout.PublishRowHeight(narrowNameHeight, 68f, 68f), Is.EqualTo(Mathf.Max(68f, narrowNameHeight + 27f)));
 
@@ -551,6 +588,14 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             settings.combinations.Add(combination);
             settings.EnsurePlatformRecords(id);
             return combination;
+        }
+
+        static float DeterministicWrappedNameHeight(string text, float width)
+        {
+            const float averageCharacterWidth = 7f;
+            const float lineHeight = 18f;
+            int lines = Mathf.Max(1, Mathf.CeilToInt((text ?? "").Length * averageCharacterWidth / Mathf.Max(1f, width)));
+            return lines * lineHeight;
         }
 
         static void RunToCompletion(AvatarPresetSettings settings, int ticks)

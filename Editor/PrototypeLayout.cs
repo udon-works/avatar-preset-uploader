@@ -80,15 +80,15 @@ namespace UdonWorks.AvatarPresetUploader
         public static Vector2Int VisibleGridRows(float scrollY, float viewportHeight, float[] rowHeights)
         {
             if (rowHeights == null || rowHeights.Length == 0) return Vector2Int.zero;
-            scrollY = Mathf.Max(0f, scrollY);
-            viewportHeight = Mathf.Max(0f, viewportHeight);
+            float visibleTop = Mathf.Max(0f, scrollY);
+            float visibleBottom = Mathf.Max(0f, scrollY + Mathf.Max(0f, viewportHeight));
+            if (visibleBottom <= visibleTop) return Vector2Int.zero;
             float top = 0f;
             int first = 0;
-            while (first < rowHeights.Length && top + rowHeights[first] <= scrollY) top += rowHeights[first++];
+            while (first < rowHeights.Length && top + rowHeights[first] <= visibleTop) top += rowHeights[first++];
             int last = first;
             float bottom = top;
-            float limit = scrollY + viewportHeight;
-            while (last < rowHeights.Length && bottom < limit) bottom += rowHeights[last++];
+            while (last < rowHeights.Length && bottom < visibleBottom) bottom += rowHeights[last++];
             return new Vector2Int(first, last);
         }
 

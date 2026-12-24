@@ -222,7 +222,7 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 var first = group.First();
                 var combination = settings.FindCombination(first.combinationId);
-                if (combination != null && combination.decision == CombinationDecision.Pending)
+                if (combination != null && combination.wasPresent && combination.decision == CombinationDecision.Pending)
                 {
                     retainedLegacyRecords.AddRange(group);
                     continue;
@@ -247,7 +247,8 @@ namespace UdonWorks.AvatarPresetUploader
 
             foreach (var combination in settings.combinations.Where(x => x.decision == CombinationDecision.Disabled || !x.wasPresent))
             {
-                if (combination.decision == CombinationDecision.Pending || string.IsNullOrEmpty(combination.blueprintId)) continue;
+                if ((combination.wasPresent && combination.decision == CombinationDecision.Pending) ||
+                    string.IsNullOrEmpty(combination.blueprintId)) continue;
                 if (!settings.platforms.Any(x => x.combinationId == combination.id && x.upload == OperationStatus.Uploaded)) continue;
                 var reason = combination.wasPresent ? DeletionReason.Disabled : DeletionReason.CombinationRemoved;
                 settings.EnsureDeletionRecord(combination.id, combination.blueprintId, settings.DisplayName(combination), reason);
@@ -423,8 +424,8 @@ namespace UdonWorks.AvatarPresetUploader
         private static bool DeletionEligible(AvatarPresetSettings settings, DeletionRecord deletion)
         {
             var combination = settings.FindCombination(deletion.combinationId);
-            return combination == null || combination.decision != CombinationDecision.Pending &&
-                (!combination.wasPresent || combination.decision != CombinationDecision.Enabled);
+            return combination == null || !combination.wasPresent ||
+                (combination.decision != CombinationDecision.Pending && combination.decision != CombinationDecision.Enabled);
         }
 
         public static void Tick(AvatarPresetSettings settings, float delta)

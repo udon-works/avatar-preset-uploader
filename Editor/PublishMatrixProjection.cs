@@ -36,7 +36,7 @@ namespace UdonWorks.AvatarPresetUploader
                     AddUploadRow(settings, rows, seen, combination, combination.blueprintId);
                     continue;
                 }
-                if (combination.decision == CombinationDecision.Pending) continue;
+                if (combination.wasPresent && combination.decision == CombinationDecision.Pending) continue;
                 foreach (var deletion in settings.deletions.Where(x => x.combinationId == combination.id && x.status != DeletionStatus.Deleted))
                     AddDeletionRow(settings, rows, seen, deletion);
             }
@@ -114,7 +114,8 @@ namespace UdonWorks.AvatarPresetUploader
         {
             if (deletion == null || !allowCompleted && deletion.status == DeletionStatus.Deleted) return;
             var combination = settings.FindCombination(deletion.combinationId);
-            if (!allowCompleted && combination != null && combination.decision == CombinationDecision.Pending) return;
+            if (!allowCompleted && combination != null && combination.wasPresent &&
+                combination.decision == CombinationDecision.Pending) return;
             string key = DeletionRowKey(deletion.combinationId, deletion.blueprintId);
             if (seen != null && !seen.Add(key)) return;
             rows.Add(new PublishMatrixRow
@@ -161,8 +162,8 @@ namespace UdonWorks.AvatarPresetUploader
             combination != null && combination.wasPresent && combination.decision == CombinationDecision.Enabled;
 
         private static bool IsDeletionStillEligible(CombinationRecord combination) =>
-            combination == null || combination.decision != CombinationDecision.Pending &&
-                (!combination.wasPresent || combination.decision != CombinationDecision.Enabled);
+            combination == null || !combination.wasPresent ||
+                (combination.decision != CombinationDecision.Pending && combination.decision != CombinationDecision.Enabled);
 
         internal static PublishRunSummary GetRunSummary(AvatarPresetSettings settings)
         {
