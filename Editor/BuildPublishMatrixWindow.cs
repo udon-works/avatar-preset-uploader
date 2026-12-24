@@ -169,13 +169,13 @@ namespace UdonWorks.AvatarPresetUploader
             {
                 float y = PrototypeLayout.PublishRowTopFromOffsets(rowOffsets, index);
                 DrawPublishRow(new Rect(0f, y, contentWidth, rowHeights[index]), rows[index], index,
-                    nameX, nameWidth, infoX, platformX, platformWidth, selectionVisible);
+                    nameX, nameWidth, infoX, infoWidth, platformX, platformWidth, selectionVisible);
             }
             GUI.EndScrollView();
         }
 
         void DrawPublishRow(Rect rect, PublishMatrixRow row, int index, float nameX, float nameWidth,
-            float infoX, float platformX, float platformWidth, bool selectionVisible)
+            float infoX, float infoWidth, float platformX, float platformWidth, bool selectionVisible)
         {
             bool participant = settings.showRunResults && PublishMatrixProjection.IsParticipant(settings, row);
             Color previousGuiColor = GUI.color;
