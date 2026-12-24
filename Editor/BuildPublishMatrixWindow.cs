@@ -94,8 +94,10 @@ namespace UdonWorks.AvatarPresetUploader
         void DrawPendingPublishWarning(int pending)
         {
             EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
             EditorGUILayout.HelpBox(pending + " Pending combination(s) are excluded from uploads and deletion.",
-                MessageType.Warning, GUILayout.ExpandWidth(true));
+                MessageType.Warning, true);
+            EditorGUILayout.EndVertical();
             if (GUILayout.Button("Review", EditorStyles.miniButton, GUILayout.Width(68)))
             {
                 tab = 1;
