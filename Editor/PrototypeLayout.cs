@@ -6,6 +6,9 @@ namespace UdonWorks.AvatarPresetUploader
 {
     public static class PrototypeLayout
     {
+        static GUIStyle publishFrameToolbarStyle;
+        static bool publishFrameToolbarStyleIsProSkin;
+
         public const float CombinationFilterDividerWidth = 6f;
         public const float PendingReviewPadding = 6f;
         public const float PendingReviewContentOffset = PendingReviewPadding * 2f;
@@ -233,14 +236,30 @@ namespace UdonWorks.AvatarPresetUploader
         public static void DrawPublishFrame(Action drawHeader, Action drawTable, Action drawFooter)
         {
             EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            EditorGUILayout.BeginVertical(EditorStyles.toolbar, GUILayout.ExpandWidth(true));
+            EditorGUILayout.BeginVertical(PublishFrameToolbarStyle(), GUILayout.ExpandWidth(true));
             drawHeader();
             EditorGUILayout.EndVertical();
             drawTable();
-            EditorGUILayout.BeginVertical(EditorStyles.toolbar, GUILayout.ExpandWidth(true));
+            EditorGUILayout.BeginVertical(PublishFrameToolbarStyle(), GUILayout.ExpandWidth(true));
             drawFooter();
             EditorGUILayout.EndVertical();
             EditorGUILayout.EndVertical();
+        }
+
+        static GUIStyle PublishFrameToolbarStyle()
+        {
+            bool isProSkin = EditorGUIUtility.isProSkin;
+            if (publishFrameToolbarStyle == null || publishFrameToolbarStyleIsProSkin != isProSkin)
+            {
+                // Keep the toolbar skin and padding while allowing wrapped frame contents to determine height.
+                publishFrameToolbarStyle = new GUIStyle(EditorStyles.toolbar)
+                {
+                    fixedHeight = 0f,
+                    stretchHeight = false
+                };
+                publishFrameToolbarStyleIsProSkin = isProSkin;
+            }
+            return publishFrameToolbarStyle;
         }
 
         public static void DrawPublishViewport(Action<Rect> drawContents)

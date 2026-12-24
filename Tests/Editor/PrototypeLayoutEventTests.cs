@@ -99,8 +99,15 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                             publishHeaderDraws++;
                             GUILayout.Label("Build & Publish", EditorStyles.boldLabel);
                             if (hasPending)
-                                GUILayout.Label("Pending combinations remain visible in a separate warning area with Review navigation.",
-                                    EditorStyles.wordWrappedMiniLabel);
+                            {
+                                EditorGUILayout.BeginHorizontal();
+                                EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+                                EditorGUILayout.HelpBox("Pending combinations remain visible in a separate warning area with Review navigation.",
+                                    MessageType.Warning, true);
+                                EditorGUILayout.EndVertical();
+                                GUILayout.Button("Review", EditorStyles.miniButton, GUILayout.Width(68f));
+                                EditorGUILayout.EndHorizontal();
+                            }
                             if (Event.current.type == EventType.Repaint) publishHeaderRect = GUILayoutUtility.GetLastRect();
                         },
                         () => PrototypeLayout.DrawPublishViewport(tableRect =>
