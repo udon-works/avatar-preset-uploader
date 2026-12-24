@@ -57,7 +57,6 @@ namespace UdonWorks.AvatarPresetUploader
             };
             var header = new PublishMatrixHeader(new MultiColumnHeaderState(columns),
                 getHeaderSelection, hasHeaderTargets, setHeaderSelection);
-            header.allowDraggingColumnsToReorder = false;
             header.canSort = false;
             return header;
         }
@@ -212,7 +211,9 @@ namespace UdonWorks.AvatarPresetUploader
         {
             int id = ItemIdForKey(key);
             if (id < 0) return false;
-            int row = FindRowOfItem(id);
+            TreeViewItem item = FindItem(id, rootItem);
+            if (item == null) return false;
+            int row = FindRowOfItem(item);
             GetFirstAndLastVisibleRows(out int first, out int last);
             if (first < 0 || row < first || row > last) FrameItem(id);
             return true;
@@ -265,6 +266,7 @@ namespace UdonWorks.AvatarPresetUploader
                 Func<int, bool> hasTargets,
                 Action<int, bool> setSelection) : base(state)
             {
+                allowDraggingColumnsToReorder = false;
                 this.getSelection = getSelection;
                 this.hasTargets = hasTargets;
                 this.setSelection = setSelection;

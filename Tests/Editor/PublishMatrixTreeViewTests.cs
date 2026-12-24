@@ -86,6 +86,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                     window.Repaint();
                     yield return null;
 
+                    Assert.That(window.tree.Header.allowDraggingColumnsToReorder, Is.False,
+                        "The native header must keep the fixed platform column order.");
+                    Assert.That(window.tree.Header.canSort, Is.False,
+                        "The matrix header does not sort the platform columns.");
                     Assert.That(window.headerRects.Count, Is.EqualTo(4));
                     for (int column = 0; column < 4; column++)
                     {
@@ -135,6 +139,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 window.tree.SelectAndFrameKey("row-0");
                 Assert.That(window.tree.IsKeySelected("row-0"), Is.True,
                     "Native TreeView selection provides keyboard and focus ownership for a row.");
+                Assert.That(window.tree.FrameKeyIfNotVisible("missing-row"), Is.False,
+                    "Framing an unknown matrix key must be a no-op.");
                 window.tree.FrameKeyIfNotVisible("row-59");
                 window.Repaint();
                 yield return null;
