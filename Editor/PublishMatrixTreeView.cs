@@ -174,6 +174,7 @@ namespace UdonWorks.AvatarPresetUploader
 
         protected override bool CanMultiSelect(TreeViewItem item) => false;
         protected override bool CanRename(TreeViewItem item) => false;
+        protected override void RenameEnded(RenameEndedArgs args) { }
 
         internal void Draw(Rect rect)
         {
