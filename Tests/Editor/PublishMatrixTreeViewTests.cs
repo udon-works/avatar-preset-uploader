@@ -32,6 +32,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             headerRects.Clear();
             cellRects.Clear();
             rowRects.Clear();
+            toggleRects.Clear();
             mergedDeletionRect = Rect.zero;
             treeRect = new Rect(0f, 0f, position.width, position.height);
             tree.SetRows(rows, true);
@@ -130,8 +131,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return null;
                 yield return null;
                 Rect toggle = window.toggleRects["row-0:1"];
-                yield return SendMouse(window, EventType.MouseDown, toggle.center);
-                yield return SendMouse(window, EventType.MouseUp, toggle.center);
+                yield return SendTreeContentMouse(window, EventType.MouseDown, toggle.center);
+                yield return SendTreeContentMouse(window, EventType.MouseUp, toggle.center);
                 yield return null;
                 Assert.That(rows[0].platforms[0].selected, Is.True,
                     "TreeView row selection must leave the native cell toggle click actionable.");
@@ -171,8 +172,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 yield return null;
                 Rect firstRow = window.rowRects["focus-0"];
                 Vector2 namePoint = new Vector2(window.headerRects[0].xMin + 72f, firstRow.center.y);
-                yield return SendMouse(window, EventType.MouseDown, namePoint);
-                yield return SendMouse(window, EventType.MouseUp, namePoint);
+                yield return SendTreeContentMouse(window, EventType.MouseDown, namePoint);
+                yield return SendTreeContentMouse(window, EventType.MouseUp, namePoint);
                 Assert.That(window.tree.IsKeySelected("focus-0"), Is.True,
                     "A pointer click selects the TreeView row before keyboard navigation.");
                 window.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.DownArrow });
@@ -228,9 +229,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             };
         }
 
-        static IEnumerator SendMouse(EditorWindow window, EventType type, Vector2 point)
+        static IEnumerator SendTreeContentMouse(PublishMatrixTreeViewEventWindow window, EventType type, Vector2 point)
         {
-            window.SendEvent(new Event { type = type, mousePosition = point, button = 0 });
+            float headerHeight = window.headerRects[0].yMax;
+            window.SendEvent(new Event { type = type, mousePosition = point + Vector2.up * headerHeight, button = 0 });
             yield return null;
         }
 
