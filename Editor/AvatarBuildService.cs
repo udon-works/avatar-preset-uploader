@@ -52,4 +52,15 @@ namespace UdonWorks.AvatarPresetUploader
                     "; switch it explicitly to " + required + " before building.");
         }
     }
+
+    internal static class AvatarSdkBuildGuard
+    {
+        internal static void Validate(bool activeBuildTypeIsTestOrPublish, bool builderIsIdle)
+        {
+            if (activeBuildTypeIsTestOrPublish)
+                throw new InvalidOperationException("The VRChat SDK is in Test or Publish mode; offline avatar builds are blocked.");
+            if (!builderIsIdle)
+                throw new InvalidOperationException("The VRChat SDK builder is not idle; wait for the current operation to finish.");
+        }
+    }
 }

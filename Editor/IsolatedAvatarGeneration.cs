@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -44,7 +45,16 @@ namespace UdonWorks.AvatarPresetUploader
             try
             {
                 scene = EditorSceneManager.NewPreviewScene();
-                clone = (GameObject)UnityEngine.Object.Instantiate(source, scene);
+                if (PrefabUtility.IsPartOfPrefabAsset(source))
+                {
+                    clone = PrefabUtility.InstantiatePrefab(source, scene) as GameObject;
+                    if (clone != null && PrefabUtility.IsPartOfPrefabInstance(clone))
+                        PrefabUtility.UnpackPrefabInstance(clone, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+                }
+                else
+                {
+                    clone = (GameObject)UnityEngine.Object.Instantiate(source, scene);
+                }
                 if (clone == null || clone.scene != scene)
                     throw new InvalidOperationException("Unity did not instantiate the avatar into the isolated generation Scene.");
 

@@ -16,6 +16,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         private AvatarPresetSettings settings;
         private Scene sourceScene;
         private GameObject source;
+        private string sourceScenePath;
 
         [SetUp]
         public void SetUp()
@@ -25,12 +26,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             source = new GameObject("Avatar");
             SceneManager.MoveGameObjectToScene(source, sourceScene);
             Assert.That(settings.SetAvatarRoot(source, out var reason), Is.True, reason);
+            sourceScenePath = "Assets/APUGenerationTest_" + Guid.NewGuid().ToString("N") + ".unity";
+            Assert.That(EditorSceneManager.SaveScene(sourceScene, sourceScenePath), Is.True,
+                "Saving the disposable source Scene should establish a clean baseline.");
         }
 
         [TearDown]
         public void TearDown()
         {
             if (sourceScene.IsValid() && sourceScene.isLoaded) EditorSceneManager.CloseScene(sourceScene, true);
+            if (!string.IsNullOrEmpty(sourceScenePath)) AssetDatabase.DeleteAsset(sourceScenePath);
             if (settings != null) Object.DestroyImmediate(settings);
         }
 
@@ -41,8 +46,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var second = new GameObject("Duplicate"); second.transform.SetParent(source.transform);
             var included = AddOption("included", first);
             AddOption("excluded", second);
-            EditorSceneManager.MarkSceneClean(sourceScene);
-
+            SaveSourceSceneAsClean();
             using (var generated = IsolatedAvatarGeneration.Create(settings, new[] { included.id }))
             {
                 Assert.That(generated.Root.transform.Find("Duplicate"), Is.Not.Null);
@@ -109,8 +113,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var option = new PresetOption { id = "lost" };
             option.targetIds.Add("GlobalObjectId_V1-2-3-4-5");
             settings.groups.Add(new FeatureGroup { options = { option } });
-            EditorSceneManager.MarkSceneClean(sourceScene);
-
             Assert.Throws<InvalidOperationException>(() => IsolatedAvatarGeneration.Create(settings, Array.Empty<string>()));
             Assert.That(sourceScene.isDirty, Is.False);
             Assert.That(source.transform.childCount, Is.Zero);
@@ -123,8 +125,7 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var child = new GameObject("Child"); child.transform.SetParent(source.transform);
             var behaviour = child.AddComponent<ProbeBehaviour>(); behaviour.enabled = true;
             var light = child.AddComponent<Light>(); light.enabled = false;
-            EditorSceneManager.MarkSceneClean(sourceScene);
-
+            SaveSourceSceneAsClean();
             using (var generated = IsolatedAvatarGeneration.Create(settings, Array.Empty<string>()))
             {
                 var cloneBehaviour = generated.Root.GetComponentInChildren<ProbeBehaviour>(true);
@@ -171,7 +172,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 Assert.That(settings.GetOptionTarget(excluded, 0), Is.EqualTo(prefabTarget));
 
                 using (var generated = IsolatedAvatarGeneration.Create(settings, Array.Empty<string>()))
+                {
                     Assert.That(generated.Root.transform.Find("Prefab option"), Is.Null);
+                    Assert.That(PrefabUtility.IsPartOfPrefabInstance(generated.Root), Is.False,
+                        "The generated prefab clone must be unpacked before hierarchy processing.");
+                }
 
                 var reloaded = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
                 Assert.That(reloaded.transform.Find("Prefab option"), Is.Not.Null);
@@ -190,10 +195,10 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var combination = new CombinationRecord { optionIds = new System.Collections.Generic.List<string> { option.id } };
             var backend = new FakeBackend { throwOnBuild = true };
 
-            Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                await AvatarBuildService.BuildAsync(settings, combination, UploadPlatform.Windows, backend));
+            Assert.Throws<InvalidOperationException>(() =>
+                AvatarBuildService.BuildAsync(settings, combination, UploadPlatform.Windows, backend).GetAwaiter().GetResult());
             Assert.That(backend.BuildRoot, Is.Null);
-            Assert.That(SceneManager.GetSceneByHandle(backend.BuildSceneHandle).IsValid(), Is.False,
+            Assert.That(FindSceneByHandle(backend.BuildSceneHandle).IsValid(), Is.False,
                 "The isolated destination must be closed when the backend fails.");
         }
 
@@ -203,8 +208,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var combination = new CombinationRecord();
             var backend = new FakeBackend { rejectTarget = true };
 
-            Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                await AvatarBuildService.BuildAsync(settings, combination, UploadPlatform.Android, backend));
+            Assert.Throws<InvalidOperationException>(() =>
+                AvatarBuildService.BuildAsync(settings, combination, UploadPlatform.Android, backend).GetAwaiter().GetResult());
             Assert.That(backend.BuildRoot, Is.Null);
             Assert.That(source.transform.childCount, Is.Zero);
         }
@@ -248,9 +253,55 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         public void BuildServiceRejectsMissingArtifact()
         {
             var backend = new FakeBackend { artifactPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")) };
-            Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                await AvatarBuildService.BuildAsync(settings, new CombinationRecord(), UploadPlatform.Windows, backend));
+            Assert.Throws<InvalidOperationException>(() =>
+                AvatarBuildService.BuildAsync(settings, new CombinationRecord(), UploadPlatform.Windows, backend).GetAwaiter().GetResult());
             Assert.That(backend.BuildRoot, Is.Null);
+        }
+
+        [Test]
+        public void SdkBuildGuardRejectsTestPublishAndNonIdleBuilderStates()
+        {
+            Assert.Throws<InvalidOperationException>(() => AvatarSdkBuildGuard.Validate(true, true));
+            Assert.Throws<InvalidOperationException>(() => AvatarSdkBuildGuard.Validate(false, false));
+            Assert.DoesNotThrow(() => AvatarSdkBuildGuard.Validate(false, true));
+        }
+
+        [Test]
+        public void PrefabGenerationPreservesCopiedPipelineBlueprintId()
+        {
+            var pipelineType = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(assembly => assembly.GetType("VRC.Core.PipelineManager", false))
+                .FirstOrDefault(type => type != null);
+            if (pipelineType == null) Assert.Ignore("The optional VRChat SDK is not installed in this test project.");
+
+            var pipeline = source.AddComponent(pipelineType);
+            var serializedPipeline = new SerializedObject(pipeline);
+            var blueprintId = serializedPipeline.FindProperty("blueprintId");
+            Assert.That(blueprintId, Is.Not.Null, "SDK PipelineManager blueprintId field should be available.");
+            blueprintId.stringValue = "avtr_existing-source-id";
+            serializedPipeline.ApplyModifiedPropertiesWithoutUndo();
+            var child = new GameObject("Prefab option"); child.transform.SetParent(source.transform);
+            string folder = "Assets/" + "APUGenerationTest_" + Guid.NewGuid().ToString("N");
+            Assert.That(AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder)), Is.Not.Empty);
+            string prefabPath = folder + "/Avatar.prefab";
+            try
+            {
+                var prefab = PrefabUtility.SaveAsPrefabAsset(source, prefabPath);
+                Assert.That(prefab, Is.Not.Null);
+                Assert.That(settings.SetAvatarRoot(prefab, out var sourceReason), Is.True, sourceReason);
+                using (var generated = IsolatedAvatarGeneration.Create(settings, Array.Empty<string>()))
+                {
+                    Assert.That(PrefabUtility.IsPartOfPrefabInstance(generated.Root), Is.False);
+                    var generatedPipeline = generated.Root.GetComponent(pipelineType);
+                    Assert.That(generatedPipeline, Is.Not.Null);
+                    var generatedId = new SerializedObject(generatedPipeline).FindProperty("blueprintId");
+                    Assert.That(generatedId.stringValue, Is.EqualTo("avtr_existing-source-id"));
+                }
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(folder);
+            }
         }
 
         private PresetOption AddOption(string id, GameObject target)
@@ -260,6 +311,22 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             settings.groups.Add(new FeatureGroup { options = { option } });
             if (target != null) Assert.That(settings.SetOptionTarget(option, 0, target, out var reason), Is.True, reason);
             return option;
+        }
+
+        private static Scene FindSceneByHandle(int handle)
+        {
+            for (int index = 0; index < SceneManager.sceneCount; index++)
+            {
+                var scene = SceneManager.GetSceneAt(index);
+                if (scene.handle == handle) return scene;
+            }
+            return default(Scene);
+        }
+
+        private void SaveSourceSceneAsClean()
+        {
+            Assert.That(EditorSceneManager.SaveScene(sourceScene, sourceScenePath), Is.True,
+                "Saving the disposable source Scene should establish a clean baseline.");
         }
 
         private sealed class FakeBackend : IAvatarBuildBackend
