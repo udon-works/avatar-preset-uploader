@@ -231,7 +231,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
             Assert.Throws<InvalidOperationException>(() =>
                 AvatarBuildService.BuildAsync(settings, combination, UploadPlatform.Windows, backend).GetAwaiter().GetResult());
-            Assert.That(backend.BuildRoot, Is.Null);
+            Assert.That(backend.BuildRoot == null, Is.True,
+                "The disposed generated root must compare equal to null through UnityEngine.Object semantics.");
             Assert.That(FindSceneByHandle(backend.BuildSceneHandle).IsValid(), Is.False,
                 "The isolated destination must be closed when the backend fails.");
         }
@@ -244,7 +245,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
 
             Assert.Throws<InvalidOperationException>(() =>
                 AvatarBuildService.BuildAsync(settings, combination, UploadPlatform.Android, backend).GetAwaiter().GetResult());
-            Assert.That(backend.BuildRoot, Is.Null);
+            Assert.That(backend.BuildRoot == null, Is.True,
+                "Target rejection must happen before a generated root is created.");
             Assert.That(source.transform.childCount, Is.Zero);
         }
 
@@ -275,7 +277,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                     .GetAwaiter().GetResult();
                 Assert.That(result, Is.EqualTo(artifact));
                 Assert.That(File.Exists(result), Is.True);
-                Assert.That(backend.BuildRoot, Is.Null);
+                Assert.That(backend.BuildRoot == null, Is.True,
+                    "The generated root must be destroyed after a successful build.");
             }
             finally
             {
@@ -289,7 +292,8 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             var backend = new FakeBackend { artifactPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")) };
             Assert.Throws<InvalidOperationException>(() =>
                 AvatarBuildService.BuildAsync(settings, new CombinationRecord(), UploadPlatform.Windows, backend).GetAwaiter().GetResult());
-            Assert.That(backend.BuildRoot, Is.Null);
+            Assert.That(backend.BuildRoot == null, Is.True,
+                "The generated root must be destroyed when artifact validation fails.");
         }
 
         [Test]
