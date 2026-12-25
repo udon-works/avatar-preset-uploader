@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
+using VRC.Core;
 using VRC.SDK3A.Editor;
 using VRC.SDKBase.Editor;
 
