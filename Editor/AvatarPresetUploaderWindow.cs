@@ -13,6 +13,7 @@ namespace UdonWorks.AvatarPresetUploader
     {
         const string SettingsPath = "Assets/AvatarPresetUploader/AvatarPresetUploaderSettings.asset";
         internal static Func<AvatarPresetSettings> SettingsFactoryOverrideForTests;
+        internal static string SettingsPathOverrideForTests;
         AvatarPresetSettings settings;
         int tab;
         Vector2 configureScroll, filterScroll, combinationsScroll;
@@ -106,12 +107,13 @@ namespace UdonWorks.AvatarPresetUploader
 
         static AvatarPresetSettings LoadOrCreate()
         {
-            var s = AssetDatabase.LoadAssetAtPath<AvatarPresetSettings>(SettingsPath); if (s) return s;
+            string path = string.IsNullOrEmpty(SettingsPathOverrideForTests) ? SettingsPath : SettingsPathOverrideForTests;
+            var s = AssetDatabase.LoadAssetAtPath<AvatarPresetSettings>(path); if (s) return s;
             if (!AssetDatabase.IsValidFolder("Assets/AvatarPresetUploader")) AssetDatabase.CreateFolder("Assets", "AvatarPresetUploader");
             s = CreateInstance<AvatarPresetSettings>();
             s.groups.Add(new FeatureGroup { name = "Style", mode = GroupMode.ChooseOne, options = new List<PresetOption> { new PresetOption { name = "Casual" }, new PresetOption { name = "Formal" } } });
             s.groups.Add(new FeatureGroup { name = "Accessories", mode = GroupMode.MultipleAllowed, options = new List<PresetOption> { new PresetOption { name = "Hat" }, new PresetOption { name = "Glasses" } } });
-            CombinationEngine.Reconcile(s); AssetDatabase.CreateAsset(s, SettingsPath); AssetDatabase.SaveAssets(); return s;
+            CombinationEngine.Reconcile(s); AssetDatabase.CreateAsset(s, path); AssetDatabase.SaveAssetIfDirty(s); return s;
         }
         void Resume() { DemoPipeline.RecoverInterrupted(settings); }
         void Tick()
@@ -124,8 +126,8 @@ namespace UdonWorks.AvatarPresetUploader
         void Save(string label) { Undo.SetCurrentGroupName(label); CombinationEngine.SyncDeletionRecords(settings); EditorUtility.SetDirty(settings); ScheduleSave(); Repaint(); }
         internal void SavePopupEdit(string label) => Save(label);
         void ScheduleSave() { if (saveRegistered) return; EditorApplication.delayCall += SaveDelayed; saveRegistered = true; }
-        void SaveDelayed() { saveRegistered = false; if (settings && EditorUtility.IsPersistent(settings)) AssetDatabase.SaveAssets(); }
-        void SaveNow() { if (saveRegistered) { EditorApplication.delayCall -= SaveDelayed; saveRegistered = false; } if (settings && EditorUtility.IsPersistent(settings)) AssetDatabase.SaveAssets(); }
+        void SaveDelayed() { saveRegistered = false; if (settings && EditorUtility.IsPersistent(settings)) AssetDatabase.SaveAssetIfDirty(settings); }
+        void SaveNow() { if (saveRegistered) { EditorApplication.delayCall -= SaveDelayed; saveRegistered = false; } if (settings && EditorUtility.IsPersistent(settings)) AssetDatabase.SaveAssetIfDirty(settings); }
 
         void OnGUI()
         {
