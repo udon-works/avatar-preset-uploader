@@ -37,6 +37,7 @@ namespace UdonWorks.AvatarPresetUploader
         internal Rect PublishErrorRawLogRectForTests { get; private set; }
         internal Rect PublishErrorCopyRectForTests { get; private set; }
         internal Rect PublishErrorRetryRectForTests { get; private set; }
+        internal Rect PublishSynchronizeRectForTests { get; private set; }
         internal string PublishErrorRenderedTextForTests { get; private set; }
         internal readonly List<(string rowKey, UploadPlatform? platform, Rect rect)> PublishFailureButtonRectsForTests =
             new List<(string rowKey, UploadPlatform? platform, Rect rect)>();
@@ -657,7 +658,11 @@ namespace UdonWorks.AvatarPresetUploader
                     GUILayout.Width(failureButtonWidth))) PublishFailureMenu();
                 GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(selectedOperations == 0))
-                    if (GUILayout.Button("Synchronize (" + selectedOperations + ")", GUILayout.Width(150))) StartPublishSimulation();
+                {
+                    bool synchronize = GUILayout.Button("Synchronize (" + selectedOperations + ")", GUILayout.Width(150));
+                    PublishSynchronizeRectForTests = GUILayoutUtility.GetLastRect();
+                    if (synchronize) StartPublishSimulation();
+                }
             }
             else if (settings.sharedFailurePaused)
             {
@@ -751,11 +756,31 @@ namespace UdonWorks.AvatarPresetUploader
 
             List<string> deletionNames = deletionRows.Select(row => row.name + " — " +
                 (row.deletion.reason == DeletionReason.Disabled ? "Disabled" : "Combination removed")).ToList();
-            PublishDeletionConfirmationWindow.ShowConfirmation(deletionNames, uploadKeys.Count, confirmed =>
+            if (publishDeletionConfirmationPending) return;
+            publishDeletionConfirmationPending = true;
+            var namesSnapshot = deletionNames.ToList();
+            var uploadsSnapshot = uploadKeys.ToList();
+            var deletionsSnapshot = deletionKeys.ToList();
+            var rowsSnapshot = rowKeys.ToList();
+            AvatarPresetSettings settingsSnapshot = settings;
+            int lifecycleSnapshot = publishConfirmationLifecycle;
+            EditorApplication.delayCall += () =>
             {
-                if (confirmed && !DemoPipeline.HasWork(settings))
-                    QueuePublishSimulation(uploadKeys, deletionKeys, rowKeys);
-            });
+                if (this == null || !publishConfirmationOwnerActive || lifecycleSnapshot != publishConfirmationLifecycle) return;
+                if (settings == null || settings != settingsSnapshot)
+                {
+                    publishDeletionConfirmationPending = false;
+                    return;
+                }
+                PublishDeletionConfirmationWindow.ShowConfirmation(namesSnapshot, uploadsSnapshot.Count, confirmed =>
+                {
+                    if (this == null || !publishConfirmationOwnerActive || lifecycleSnapshot != publishConfirmationLifecycle) return;
+                    publishDeletionConfirmationPending = false;
+                    if (settings == null || settings != settingsSnapshot) return;
+                    if (confirmed && !DemoPipeline.HasWork(settingsSnapshot))
+                        QueuePublishSimulation(uploadsSnapshot, deletionsSnapshot, rowsSnapshot);
+                });
+            };
         }
 
         void QueuePublishSimulation(List<string> uploadKeys, List<string> deletionKeys, List<string> rowKeys)

@@ -12,6 +12,8 @@ namespace UdonWorks.AvatarPresetUploader
         Vector2 namesScroll;
         int uploadCount;
         bool resolved;
+        internal Rect CancelButtonRectForTests { get; private set; }
+        internal Rect ConfirmButtonRectForTests { get; private set; }
 
         internal static void ShowConfirmation(IList<string> names, int uploads, Action<bool> callback)
         {
@@ -63,9 +65,13 @@ namespace UdonWorks.AvatarPresetUploader
 
             EditorGUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Cancel", GUILayout.Width(96f))) Resolve(false);
-            if (GUILayout.Button("Confirm deletions", GUILayout.Width(140f))) Resolve(true);
+            bool cancel = GUILayout.Button("Cancel", GUILayout.Width(96f));
+            CancelButtonRectForTests = GUILayoutUtility.GetLastRect();
+            bool confirm = GUILayout.Button("Confirm deletions", GUILayout.Width(140f));
+            ConfirmButtonRectForTests = GUILayoutUtility.GetLastRect();
             EditorGUILayout.EndHorizontal();
+            if (cancel) Resolve(false);
+            else if (confirm) Resolve(true);
         }
 
         void Resolve(bool confirmed)
@@ -74,8 +80,12 @@ namespace UdonWorks.AvatarPresetUploader
             resolved = true;
             Action<bool> callback = completed;
             completed = null;
-            Close();
-            callback?.Invoke(confirmed);
+            PublishDeletionConfirmationWindow window = this;
+            EditorApplication.delayCall += () =>
+            {
+                if (window) window.Close();
+                callback?.Invoke(confirmed);
+            };
         }
 
         void OnDisable()
@@ -84,7 +94,7 @@ namespace UdonWorks.AvatarPresetUploader
             resolved = true;
             Action<bool> callback = completed;
             completed = null;
-            callback?.Invoke(false);
+            EditorApplication.delayCall += () => callback?.Invoke(false);
         }
     }
 }

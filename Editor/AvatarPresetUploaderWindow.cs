@@ -43,6 +43,8 @@ namespace UdonWorks.AvatarPresetUploader
         CombinationPreviewStage previewStage;
         Stage previousStage;
         bool previewOpen, saveRegistered;
+        bool publishConfirmationOwnerActive, publishDeletionConfirmationPending;
+        int publishConfirmationLifecycle;
         double lastTick;
         static readonly string[] TabLabels = { "1. Configure", "2. Combinations", "3. Build & Publish" };
         static readonly UploadPlatform[] Platforms = AvatarPresetSettings.AllPlatforms;
@@ -57,6 +59,8 @@ namespace UdonWorks.AvatarPresetUploader
         public static void Open() { var w = GetWindow<AvatarPresetUploaderWindow>(); w.titleContent = new GUIContent("Avatar Preset Uploader"); w.minSize = new Vector2(620, 440); }
         void OnEnable()
         {
+            publishConfirmationOwnerActive = true;
+            publishConfirmationLifecycle++;
             titleContent = new GUIContent("Avatar Preset Uploader");
             settings = SettingsFactoryOverrideForTests != null ? SettingsFactoryOverrideForTests() : LoadOrCreate();
             if (settings.PromoteAvailableSceneReferences())
@@ -79,7 +83,18 @@ namespace UdonWorks.AvatarPresetUploader
             Undo.undoRedoPerformed += OnUndoRedo;
             EditorSceneManager.sceneSaved += OnSceneSaved;
         }
-        void OnDisable() { EditorApplication.update -= Tick; Undo.undoRedoPerformed -= OnUndoRedo; EditorSceneManager.sceneSaved -= OnSceneSaved; ClosePreview(); thumbnails.Dispose(); SaveNow(); }
+        void OnDisable()
+        {
+            publishConfirmationOwnerActive = false;
+            publishDeletionConfirmationPending = false;
+            publishConfirmationLifecycle++;
+            EditorApplication.update -= Tick;
+            Undo.undoRedoPerformed -= OnUndoRedo;
+            EditorSceneManager.sceneSaved -= OnSceneSaved;
+            ClosePreview();
+            thumbnails.Dispose();
+            SaveNow();
+        }
 
         void OnSceneSaved(UnityEngine.SceneManagement.Scene scene)
         {
