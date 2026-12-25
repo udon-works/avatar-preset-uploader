@@ -17,26 +17,60 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         private Scene sourceScene;
         private GameObject source;
         private string sourceScenePath;
+        private SceneSetup[] previousSceneSetup;
+        private bool sceneSetupWasReplaced;
 
         [SetUp]
         public void SetUp()
         {
-            settings = ScriptableObject.CreateInstance<AvatarPresetSettings>();
-            sourceScene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-            source = new GameObject("Avatar");
-            SceneManager.MoveGameObjectToScene(source, sourceScene);
-            Assert.That(settings.SetAvatarRoot(source, out var reason), Is.True, reason);
-            sourceScenePath = "Assets/APUGenerationTest_" + Guid.NewGuid().ToString("N") + ".unity";
-            Assert.That(EditorSceneManager.SaveScene(sourceScene, sourceScenePath), Is.True,
-                "Saving the disposable source Scene should establish a clean baseline.");
+            previousSceneSetup = EditorSceneManager.GetSceneManagerSetup();
+            for (int index = 0; index < SceneManager.sceneCount; index++)
+                if (SceneManager.GetSceneAt(index).isDirty)
+                    Assert.Ignore("The isolated generation fixture will not replace a dirty user Scene.");
+
+            sourceScenePath = AssetDatabase.GenerateUniqueAssetPath("Assets/__APU_IsolatedAvatarGeneration.unity");
+            string baselinePath = AssetDatabase.GUIDToAssetPath("d6e5c9a7ac4c46c6b8654bfe82efb722");
+            Assert.That(baselinePath, Is.Not.Empty, "The saved test baseline Scene fixture must be imported.");
+            Assert.That(AssetDatabase.CopyAsset(baselinePath, sourceScenePath), Is.True,
+                "Could not create the disposable saved source Scene.");
+            try
+            {
+                sceneSetupWasReplaced = true;
+                sourceScene = EditorSceneManager.OpenScene(sourceScenePath, OpenSceneMode.Single);
+                Assert.That(sourceScene.IsValid() && sourceScene.isLoaded, Is.True,
+                    "Could not open the disposable source Scene in Single mode.");
+                source = new GameObject("Avatar");
+                Assert.That(EditorSceneManager.SaveScene(sourceScene, sourceScenePath), Is.True,
+                    "Saving the disposable source Scene should establish a clean baseline.");
+                settings = ScriptableObject.CreateInstance<AvatarPresetSettings>();
+                Assert.That(settings.SetAvatarRoot(source, out var reason), Is.True, reason);
+            }
+            catch
+            {
+                TearDown();
+                throw;
+            }
         }
 
         [TearDown]
         public void TearDown()
         {
-            if (sourceScene.IsValid() && sourceScene.isLoaded) EditorSceneManager.CloseScene(sourceScene, true);
-            if (!string.IsNullOrEmpty(sourceScenePath)) AssetDatabase.DeleteAsset(sourceScenePath);
-            if (settings != null) Object.DestroyImmediate(settings);
+            try
+            {
+                if (sourceScene.IsValid() && sourceScene.isLoaded) EditorSceneManager.CloseScene(sourceScene, true);
+            }
+            finally
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(sourceScenePath)) AssetDatabase.DeleteAsset(sourceScenePath);
+                }
+                finally
+                {
+                    try { RestoreFixtureSceneSetup(); }
+                    finally { if (settings != null) Object.DestroyImmediate(settings); }
+                }
+            }
         }
 
         [Test]
@@ -327,6 +361,16 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         {
             Assert.That(EditorSceneManager.SaveScene(sourceScene, sourceScenePath), Is.True,
                 "Saving the disposable source Scene should establish a clean baseline.");
+        }
+
+        private void RestoreFixtureSceneSetup()
+        {
+            if (!sceneSetupWasReplaced) return;
+            if (previousSceneSetup != null && previousSceneSetup.Any(setup => setup.isLoaded))
+                EditorSceneManager.RestoreSceneManagerSetup(previousSceneSetup);
+            else
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            sceneSetupWasReplaced = false;
         }
 
         private sealed class FakeBackend : IAvatarBuildBackend
