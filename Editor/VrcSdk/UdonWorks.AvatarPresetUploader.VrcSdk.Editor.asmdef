@@ -1,0 +1,24 @@
+{
+  "name": "UdonWorks.AvatarPresetUploader.VrcSdk.Editor",
+  "rootNamespace": "UdonWorks.AvatarPresetUploader",
+  "references": [
+    "UdonWorks.AvatarPresetUploader.Editor",
+    "VRC.SDK3A.Editor",
+    "VRC.SDKBase.Editor"
+  ],
+  "includePlatforms": ["Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": ["APU_VRCSDK_3_10_7"],
+  "versionDefines": [
+    {
+      "name": "com.vrchat.avatars",
+      "expression": "[3.10.7,3.10.8)",
+      "define": "APU_VRCSDK_3_10_7"
+    }
+  ],
+  "noEngineReferences": false
+}

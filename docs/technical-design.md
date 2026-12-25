@@ -1,6 +1,6 @@
 # Technical design and verification boundaries
 
-This document records candidate implementation approaches, not verified SDK capabilities. The [product specification](specification.md) defines the agreed target behavior.
+This document records current implementation and verification boundaries. The [product specification](specification.md) defines the agreed target behavior.
 
 ## Preview and generation
 
@@ -13,6 +13,14 @@ Use stable identifiers and canonical combination keys independent of names. Pers
 ## Execution
 
 Keep independent build and upload state and durable attempt records. Keep freshness separate from execution. The prototype simulates all operations and makes no real SDK or network calls. Verify official platform support and SDK APIs for builds, artifact reuse, upload, metadata updates, deletion, progress, cancellation and remote reconciliation before any real integration. Do not assume parallel SDK calls are safe. Use a bounded local artifact cache outside source control (candidate: Unity Library); invalidate on relevant input/toolchain changes. Persist identity/history separately. Never blindly retry an uncertain new-avatar creation. Preserve diagnostics across retries; distinguish shared failures from isolated failures.
+
+## Offline generation and SDK build boundary
+
+The first real-build milestone is separate from the simulated Build & Publish UI. `IsolatedAvatarGeneration` resolves every nonempty feature target before cloning, instantiates into a disposable Preview Scene, maps target paths by sibling indices, and removes excluded subtrees from the clone. A shared target is retained when any owning option is selected. An unresolved reference, target outside the source hierarchy, source-root removal, or included descendant beneath an excluded ancestor fails closed. It preserves source active state and component enabled state and does not use preview behavior suppression. Closing the generated-avatar scope closes the temporary Scene after success or failure.
+
+`AvatarBuildService` checks the requested platform and builder availability before clone creation and checks that the returned artifact exists. The optional `VrcSdk` assembly is constrained to VPM Avatars SDK `3.10.7` and calls only public `IVRCSdkAvatarBuilderApi.Build(GameObject)`. It requires the SDK Control Panel builder to be available, serializes builds, subscribes and unsubscribes public build callbacks, and replaces any inherited Blueprint ID on the clone with `avtr_` plus a full hyphenated GUID. This is a local build identity; no ID reservation, upload, deletion or `BuildAndUpload` call is made. It never changes Unity's active build target. The SDK build service is not connected to the product UI; the existing UI and simulation behavior remain unchanged. Instantiating arbitrary avatar scripts can run clone callbacks, so generation is scene-isolated but cannot guarantee callback side-effect isolation.
+
+The SDK 3.10.7 avatar interface declaration inspected for this milestone defines `Build(GameObject)` as returning `Task<string>`; the implementation calls that method directly. VRChat's public API docs name `VRC.SDK3A.Editor` for avatars and `VRC.SDKBase.Editor` for shared APIs, document that builder lookup can fail when the SDK panel/builder is unavailable, and show `OnSdkBuildStart` with an `object` target. A transcription of the SDK public interface declarations lists build events as `EventHandler<object>` for start and `EventHandler<string>` for progress, finish, success and error ([interface transcription](https://qiita.com/pandrabox/items/ff3fd1053df7cae3df65)); it does not establish those signatures for SDK 3.10.7. Version Defines are the recommended package detection mechanism ([SDK detection/version defines](https://creators.vrchat.com/sdk/detecting-vrcsdk/)). Exact compilation against the installed 3.10.7 assemblies, callback delivery/ordering, and SDK acceptance of a generated avatar in a Preview Scene remain unverified pending host Unity testing. NDMF/Modular Avatar compatibility, artifact output, and Windows/Android/iOS module behavior also remain unverified. No personal project is a test target.
 
 ## Build & Publish matrix
 
