@@ -36,6 +36,7 @@ namespace UdonWorks.AvatarPresetUploader
         internal Rect PublishErrorRawFoldoutRectForTests { get; private set; }
         internal Rect PublishErrorRawLogRectForTests { get; private set; }
         internal Rect PublishErrorCopyRectForTests { get; private set; }
+        internal string PublishSharedFailureMessageForTests { get; private set; }
         internal Rect PublishErrorRetryRectForTests { get; private set; }
         internal Rect PublishSynchronizeRectForTests { get; private set; }
         internal string PublishErrorRenderedTextForTests { get; private set; }
@@ -76,6 +77,7 @@ namespace UdonWorks.AvatarPresetUploader
 
         void DrawPublishHeader(int pending, int avatars, int uploads, int deletions)
         {
+            PublishSharedFailureMessageForTests = "";
             EditorGUILayout.BeginHorizontal();
             GUILayout.Label("Build & Publish · SIMULATION", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
             GUILayout.FlexibleSpace();
@@ -93,6 +95,11 @@ namespace UdonWorks.AvatarPresetUploader
                 float progress = counts.total == 0 ? 0f : Mathf.Clamp01((float)counts.processed / counts.total);
                 EditorGUI.ProgressBar(progressRect, progress, counts.processed + " / " + counts.total + " processed");
                 EditorGUILayout.EndHorizontal();
+                if (settings.sharedFailurePaused && !string.IsNullOrEmpty(settings.sharedFailureMessage))
+                {
+                    PublishSharedFailureMessageForTests = settings.sharedFailureMessage;
+                    EditorGUILayout.HelpBox(settings.sharedFailureMessage, MessageType.Warning, true);
+                }
                 GUILayout.Label("Succeeded " + counts.succeeded + "  |  Running " + counts.running +
                     "  |  Failed " + counts.failed + "  |  Queued " + counts.queued +
                     "  |  Canceled " + counts.canceled, EditorStyles.wordWrappedMiniLabel);
