@@ -756,8 +756,7 @@ namespace UdonWorks.AvatarPresetUploader
 
             List<string> deletionNames = deletionRows.Select(row => row.name + " — " +
                 (row.deletion.reason == DeletionReason.Disabled ? "Disabled" : "Combination removed")).ToList();
-            if (publishDeletionConfirmationPending) return;
-            publishDeletionConfirmationPending = true;
+            if (!TryBeginPublishDeletionConfirmation()) return;
             var namesSnapshot = deletionNames.ToList();
             var uploadsSnapshot = uploadKeys.ToList();
             var deletionsSnapshot = deletionKeys.ToList();
@@ -774,13 +773,27 @@ namespace UdonWorks.AvatarPresetUploader
                 }
                 PublishDeletionConfirmationWindow.ShowConfirmation(namesSnapshot, uploadsSnapshot.Count, confirmed =>
                 {
-                    if (this == null || !publishConfirmationOwnerActive || lifecycleSnapshot != publishConfirmationLifecycle) return;
-                    publishDeletionConfirmationPending = false;
-                    if (settings == null || settings != settingsSnapshot) return;
-                    if (confirmed && !DemoPipeline.HasWork(settingsSnapshot))
-                        QueuePublishSimulation(uploadsSnapshot, deletionsSnapshot, rowsSnapshot);
+                    CompletePublishDeletionConfirmation(confirmed, settingsSnapshot, lifecycleSnapshot,
+                        uploadsSnapshot, deletionsSnapshot, rowsSnapshot);
                 });
             };
+        }
+
+        internal bool TryBeginPublishDeletionConfirmation()
+        {
+            if (publishDeletionConfirmationPending) return false;
+            publishDeletionConfirmationPending = true;
+            return true;
+        }
+
+        internal void CompletePublishDeletionConfirmation(bool confirmed, AvatarPresetSettings settingsSnapshot,
+            int lifecycleSnapshot, List<string> uploadKeys, List<string> deletionKeys, List<string> rowKeys)
+        {
+            if (this == null || !publishConfirmationOwnerActive || lifecycleSnapshot != publishConfirmationLifecycle) return;
+            publishDeletionConfirmationPending = false;
+            if (settings == null || settings != settingsSnapshot) return;
+            if (confirmed && !DemoPipeline.HasWork(settingsSnapshot))
+                QueuePublishSimulation(uploadKeys, deletionKeys, rowKeys);
         }
 
         void QueuePublishSimulation(List<string> uploadKeys, List<string> deletionKeys, List<string> rowKeys)

@@ -17,29 +17,107 @@ namespace UdonWorks.AvatarPresetUploader.Tests
         const string DeletionCombinationId = "comb-option-delete";
         const string DeletionBlueprintId = "bp-delete";
 
-        [UnityTest, Explicit("Requires interactive Unity Editor GUI input.")]
-        public IEnumerator SynchronizeConfirmationCancelKeepsSnapshotAndSelection()
-        {
-            yield return RunConfirmationCase(false, false);
-        }
-
-        [UnityTest, Explicit("Requires interactive Unity Editor GUI input.")]
-        public IEnumerator SynchronizeConfirmationConfirmQueuesCapturedIdentitiesOnce()
-        {
-            yield return RunConfirmationCase(true, false);
-        }
-
-        [UnityTest, Explicit("Requires interactive Unity Editor GUI input.")]
-        public IEnumerator ClosingSynchronizeConfirmationCancelsWithoutQueueing()
-        {
-            yield return RunConfirmationCase(false, true);
-        }
-
-        static IEnumerator RunConfirmationCase(bool confirm, bool closeWindow)
+        [Test]
+        public void ConfirmationResolutionCancelAndConfirmUseSnapshotExactlyOnce()
         {
             AvatarPresetSettings settings = CreateSettings();
             AvatarPresetUploaderWindow window = null;
-            PublishDeletionConfirmationWindow dialog = null;
+            AvatarPresetUploaderWindow.SettingsFactoryOverrideForTests = () => settings;
+            try
+            {
+                window = ScriptableObject.CreateInstance<AvatarPresetUploaderWindow>();
+                int lifecycle = ReadField<int>(window, "publishConfirmationLifecycle");
+                var uploads = new List<string>
+                {
+                    DemoPipeline.RunPlatformKey(settings.FindPlatform(UploadCombinationId, UploadPlatform.Windows))
+                };
+                var deletions = new List<string>
+                {
+                    AvatarPresetSettings.DeletionKey(DeletionCombinationId, DeletionBlueprintId)
+                };
+                var rows = new List<string>
+                {
+                    PublishMatrixProjection.UploadRowKey(UploadCombinationId, UploadBlueprintId),
+                    PublishMatrixProjection.DeletionRowKey(DeletionCombinationId, DeletionBlueprintId)
+                };
+
+                Assert.That(window.TryBeginPublishDeletionConfirmation(), Is.True);
+                Assert.That(window.TryBeginPublishDeletionConfirmation(), Is.False,
+                    "A second Synchronize path cannot open another aggregate modal.");
+                window.CompletePublishDeletionConfirmation(false, settings, lifecycle, uploads, deletions, rows);
+                AssertNoRunSnapshot(settings);
+                Assert.That(ReadField<bool>(window, "publishDeletionConfirmationPending"), Is.False);
+
+                Assert.That(window.TryBeginPublishDeletionConfirmation(), Is.True);
+                window.CompletePublishDeletionConfirmation(true, settings, lifecycle, uploads, deletions, rows);
+                window.CompletePublishDeletionConfirmation(true, settings, lifecycle, uploads, deletions, rows);
+                Assert.That(settings.runPlatformKeys, Is.EqualTo(uploads));
+                Assert.That(settings.runDeletionKeys, Is.EqualTo(deletions));
+                Assert.That(settings.runRowKeys, Is.EqualTo(rows));
+                Assert.That(settings.platforms.Count(record => record.build == OperationStatus.Queued) +
+                    settings.platforms.Count(record => record.upload == OperationStatus.Queued), Is.EqualTo(1));
+                Assert.That(settings.deletions.Count(record => record.status == DeletionStatus.Queued), Is.EqualTo(1));
+                Assert.That(ReadField<bool>(window, "publishDeletionConfirmationPending"), Is.False);
+            }
+            finally
+            {
+                AvatarPresetUploaderWindow.SettingsFactoryOverrideForTests = null;
+                if (window != null)
+                    UnityEngine.Object.DestroyImmediate(window);
+                UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
+
+        [Test]
+        public void ConfirmationResolutionIgnoresStaleOwnerLifecycle()
+        {
+            AvatarPresetSettings settings = CreateSettings();
+            AvatarPresetUploaderWindow window = null;
+            AvatarPresetUploaderWindow.SettingsFactoryOverrideForTests = () => settings;
+            try
+            {
+                window = ScriptableObject.CreateInstance<AvatarPresetUploaderWindow>();
+                int lifecycle = ReadField<int>(window, "publishConfirmationLifecycle");
+                Assert.That(window.TryBeginPublishDeletionConfirmation(), Is.True);
+                window.CompletePublishDeletionConfirmation(true, settings, lifecycle + 1,
+                    new List<string> { DemoPipeline.RunPlatformKey(settings.FindPlatform(UploadCombinationId, UploadPlatform.Windows)) },
+                    new List<string> { AvatarPresetSettings.DeletionKey(DeletionCombinationId, DeletionBlueprintId) },
+                    new List<string> { PublishMatrixProjection.UploadRowKey(UploadCombinationId, UploadBlueprintId) });
+                AssertNoRunSnapshot(settings);
+                Assert.That(ReadField<bool>(window, "publishDeletionConfirmationPending"), Is.True,
+                    "A stale callback must not modify state owned by a newer window lifecycle.");
+            }
+            finally
+            {
+                AvatarPresetUploaderWindow.SettingsFactoryOverrideForTests = null;
+                if (window != null)
+                    UnityEngine.Object.DestroyImmediate(window);
+                UnityEngine.Object.DestroyImmediate(settings);
+            }
+        }
+
+        [UnityTest, Explicit("Run in the Unity GUI and click Cancel in the deletion confirmation.")]
+        public IEnumerator SynchronizeConfirmationCancelKeepsSnapshotAndSelection()
+        {
+            yield return RunConfirmationCase(false);
+        }
+
+        [UnityTest, Explicit("Run in the Unity GUI and click Confirm deletions in the modal.")]
+        public IEnumerator SynchronizeConfirmationConfirmQueuesCapturedIdentitiesOnce()
+        {
+            yield return RunConfirmationCase(true);
+        }
+
+        [UnityTest, Explicit("Run in the Unity GUI and close the deletion confirmation with its titlebar X.")]
+        public IEnumerator ClosingSynchronizeConfirmationCancelsWithoutQueueing()
+        {
+            yield return RunConfirmationCase(false);
+        }
+
+        static IEnumerator RunConfirmationCase(bool confirm)
+        {
+            AvatarPresetSettings settings = CreateSettings();
+            AvatarPresetUploaderWindow window = null;
             var layoutErrors = new List<string>();
             Application.LogCallback onLog = (condition, stackTrace, type) =>
             {
@@ -63,32 +141,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
                 ClickTwice(window, window.PublishSynchronizeRectForTests);
                 yield return null;
                 AssertNoRunSnapshot(settings);
-
-                for (int attempt = 0; attempt < 8 && dialog == null; attempt++)
-                {
+                for (int attempt = 0; attempt < 8 && ReadField<bool>(window, "publishDeletionConfirmationPending"); attempt++)
                     yield return null;
-                    dialog = Resources.FindObjectsOfTypeAll<PublishDeletionConfirmationWindow>()
-                        .FirstOrDefault(candidate => candidate != null);
-                }
-                Assert.That(dialog, Is.Not.Null, "Synchronize opens its aggregate confirmation after the parent IMGUI event returns.");
-                Assert.That(Resources.FindObjectsOfTypeAll<PublishDeletionConfirmationWindow>().Count(candidate => candidate != null),
-                    Is.EqualTo(1), "Only one confirmation window may be outstanding.");
-                Assert.That(ReadField<int>(dialog, "uploadCount"), Is.EqualTo(1));
-                Assert.That(ReadField<List<string>>(dialog, "deletionNames"), Is.EqualTo(new[] { "Delete avatar — Disabled" }));
-                yield return Render(dialog);
+                Assert.That(ReadField<bool>(window, "publishDeletionConfirmationPending"), Is.False,
+                    "The requested modal action must return and resolve the captured confirmation.");
                 Assert.That(layoutErrors, Is.Empty, string.Join("\n", layoutErrors));
-
-                if (closeWindow)
-                {
-                    dialog.Close();
-                }
-                else
-                {
-                    Rect button = confirm ? dialog.ConfirmButtonRectForTests : dialog.CancelButtonRectForTests;
-                    yield return Click(dialog, button);
-                }
-                yield return null;
-                yield return null;
                 Assert.That(layoutErrors, Is.Empty, string.Join("\n", layoutErrors));
 
                 Assert.That(settings.FindPlatform(UploadCombinationId, UploadPlatform.Windows).selected, Is.True);
@@ -115,7 +172,6 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             {
                 Application.logMessageReceived -= onLog;
                 AvatarPresetUploaderWindow.SettingsFactoryOverrideForTests = null;
-                if (dialog != null) dialog.Close();
                 if (window != null)
                 {
                     window.Close();
@@ -150,7 +206,11 @@ namespace UdonWorks.AvatarPresetUploader.Tests
             });
             settings.EnsurePlatformRecords(UploadCombinationId);
             foreach (var platform in AvatarPresetSettings.AllPlatforms)
-                settings.FindPlatform(UploadCombinationId, platform).selected = platform == UploadPlatform.Windows;
+            {
+                var state = settings.FindPlatform(UploadCombinationId, platform);
+                state.selected = platform == UploadPlatform.Windows;
+                state.selectionOverridden = true;
+            }
 
             settings.combinations.Add(new CombinationRecord
             {

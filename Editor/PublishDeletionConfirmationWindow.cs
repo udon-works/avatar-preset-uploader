@@ -12,8 +12,7 @@ namespace UdonWorks.AvatarPresetUploader
         Vector2 namesScroll;
         int uploadCount;
         bool resolved;
-        internal Rect CancelButtonRectForTests { get; private set; }
-        internal Rect ConfirmButtonRectForTests { get; private set; }
+        bool confirmed;
 
         internal static void ShowConfirmation(IList<string> names, int uploads, Action<bool> callback)
         {
@@ -25,6 +24,9 @@ namespace UdonWorks.AvatarPresetUploader
             window.uploadCount = uploads;
             window.completed = callback;
             window.ShowModalUtility();
+            Action<bool> completion = window.completed;
+            window.completed = null;
+            completion?.Invoke(window.confirmed);
         }
 
         void OnGUI()
@@ -66,9 +68,7 @@ namespace UdonWorks.AvatarPresetUploader
             EditorGUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
             bool cancel = GUILayout.Button("Cancel", GUILayout.Width(96f));
-            CancelButtonRectForTests = GUILayoutUtility.GetLastRect();
             bool confirm = GUILayout.Button("Confirm deletions", GUILayout.Width(140f));
-            ConfirmButtonRectForTests = GUILayoutUtility.GetLastRect();
             EditorGUILayout.EndHorizontal();
             if (cancel) Resolve(false);
             else if (confirm) Resolve(true);
@@ -78,23 +78,16 @@ namespace UdonWorks.AvatarPresetUploader
         {
             if (resolved) return;
             resolved = true;
-            Action<bool> callback = completed;
-            completed = null;
-            PublishDeletionConfirmationWindow window = this;
-            EditorApplication.delayCall += () =>
-            {
-                if (window) window.Close();
-                callback?.Invoke(confirmed);
-            };
+            this.confirmed = confirmed;
+            Close();
+            GUIUtility.ExitGUI();
         }
 
         void OnDisable()
         {
             if (resolved) return;
             resolved = true;
-            Action<bool> callback = completed;
-            completed = null;
-            EditorApplication.delayCall += () => callback?.Invoke(false);
+            confirmed = false;
         }
     }
 }
